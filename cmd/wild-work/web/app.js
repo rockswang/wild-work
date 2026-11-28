@@ -1801,12 +1801,18 @@ function renderFees(fees) {
     if (m.free) {
       return `<span class="rate-free" title="上游标注为免费（x0.00）">✦ Free</span>`;
     }
+    // 按次计价（如 DeepAI 的 "N Theos/次"）：不是 token 倍率，直接显示单价。
+    if (m.note && /\/次$/.test(m.note)) {
+      return `<span class="rate-paid" title="按次计价">${esc(m.note)}</span>`;
+    }
     return `<span class="rate-paid">x${m.rate.toFixed(2)}</span>`;
   };
 
   // 促销标签：使用上游给的颜色（原本被拼在文案里没解析）
   const noteCell = (m) => {
     if (!m || !m.note) return "";
+    // 按次计价单价已在倍率列展示，不重复。
+    if (/\/次$/.test(m.note)) return "";
     const style = m.color ? ` style="color:${esc(m.color)}"` : "";
     return ` <span class="rate-note"${style}>${esc(m.note)}</span>`;
   };

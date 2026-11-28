@@ -6,14 +6,14 @@ import (
 	"wild-work/internal/provider"
 )
 
-// TestDeepAICreditsTermAndNotNA 面板口径（spec §7.3）：
-//   - 显示术语是「Theos」，但**计量单位仍是积分**（credits_unit 空 ⇒ 进合计与折线图）；
+// TestDeepAICreditsTermAndNotNA 面板口径（spec §7.3 + #16）：
+//   - 显示术语统一为「积分」（修复列表模式文案重叠），但计量单位仍是积分（credits_unit 空 ⇒ 进合计与折线图）；
 //   - **不**属于「无积分」渠道（有真实余额端点，见 internal/deepai/credits.go）。
 func TestDeepAICreditsTermAndNotNA(t *testing.T) {
 	up := &fakeUpstream{remain: 200}
 	a, _ := newTestApp(t, provider.DeepAI, up, "dai-1")
-	if got := a.creditsTerm(provider.DeepAI.String()); got != "Theos" {
-		t.Fatalf("creditsTerm(deepai)=%q，期望「Theos」", got)
+	if got := a.creditsTerm(provider.DeepAI.String()); got != "" {
+		t.Fatalf("creditsTerm(deepai)=%q，期望空串（统一显示「积分」）", got)
 	}
 	if got := a.creditsUnit(provider.DeepAI.String()); got != "" {
 		t.Fatalf("creditsUnit(deepai)=%q，期望空串（仍是积分口径，进合计与折线图）", got)

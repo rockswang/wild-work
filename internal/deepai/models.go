@@ -38,37 +38,39 @@ import (
 //
 // `gpt-6-astra`（`api=openai-responses`，付费 50）**不在表内**：它只认 `/responses`
 // 端点，本仓不实现该端点，列出来会让客户端拿到必然 400 的模型 id（剔除逻辑见票 02）。
-var staticCatalog = buildCatalog([]modelSeed{
+var staticCatalogSeeds = []modelSeed{
 	// 免费 12（theosPerRequest "0"）
-	{id: "glm-5.3-flash", ctx: 320000, max: 131072, img: true, reason: true},
-	{id: "deepseek-v4.1-flash", ctx: 320000, img: true},
-	{id: "mimo-2.6-flash", ctx: 320000, img: true},
-	{id: "qwen-3.8-flash", ctx: 320000, img: true},
-	{id: "minimax-m3.1-flash", ctx: 320000, img: true},
-	{id: "muse-ember", ctx: 320000, img: true, reason: true},
-	{id: "solar-mini-4", ctx: 320000},
-	{id: "gpt-6-luna", ctx: 320000, img: true},
-	{id: "claude-haiku-5-5", ctx: 95000, max: 64000, img: true},
-	{id: "mimo-2.6-pro", ctx: 320000, img: true},
-	{id: "glyph-cluster", ctx: 256000},
-	{id: "deepai-cyber", ctx: 320000, reason: true},
+	{id: "glm-5.3-flash", ctx: 320000, max: 131072, img: true, reason: true, theos: 0},
+	{id: "deepseek-v4.1-flash", ctx: 320000, img: true, theos: 0},
+	{id: "mimo-2.6-flash", ctx: 320000, img: true, theos: 0},
+	{id: "qwen-3.8-flash", ctx: 320000, img: true, theos: 0},
+	{id: "minimax-m3.1-flash", ctx: 320000, img: true, theos: 0},
+	{id: "muse-ember", ctx: 320000, img: true, reason: true, theos: 0},
+	{id: "solar-mini-4", ctx: 320000, theos: 0},
+	{id: "gpt-6-luna", ctx: 320000, img: true, theos: 0},
+	{id: "claude-haiku-5-5", ctx: 95000, max: 64000, img: true, theos: 0},
+	{id: "mimo-2.6-pro", ctx: 320000, img: true, theos: 0},
+	{id: "glyph-cluster", ctx: 256000, theos: 0},
+	{id: "deepai-cyber", ctx: 320000, reason: true, theos: 0},
 	// 付费 16（按 theosPerRequest 升序）
-	{id: "minimax-m3", ctx: 320000},
-	{id: "glm-5.3", ctx: 320000},
-	{id: "kimi-k3", ctx: 320000, img: true},
-	{id: "kimi-k3.1-pro", ctx: 320000, img: true},
-	{id: "gpt-6.1-terra", ctx: 320000, img: true},
-	{id: "muse-spark-1.3", ctx: 320000, img: true},
-	{id: "gemini-4-hydrogen", ctx: 320000, img: true},
-	{id: "gpt-6.1-sol", ctx: 320000, img: true},
-	{id: "gemini-4-argon", ctx: 320000, img: true},
-	{id: "gemini-4-carbon", ctx: 320000, img: true},
-	{id: "claude-sonnet-5-5", ctx: 320000, img: true},
-	{id: "claude-opus-5-5", ctx: 320000, img: true},
-	{id: "muse-wonder", ctx: 320000, img: true},
-	{id: "qwen-3.8-max-prime", ctx: 320000, img: true},
-	{id: "claude-fable-5-2", ctx: 320000, img: true},
-})
+	{id: "minimax-m3", ctx: 320000, theos: 1},
+	{id: "glm-5.3", ctx: 320000, theos: 1},
+	{id: "kimi-k3", ctx: 320000, img: true, theos: 1},
+	{id: "kimi-k3.1-pro", ctx: 320000, img: true, theos: 2},
+	{id: "gpt-6.1-terra", ctx: 320000, img: true, theos: 2},
+	{id: "muse-spark-1.3", ctx: 320000, img: true, theos: 2},
+	{id: "gemini-4-hydrogen", ctx: 320000, img: true, theos: 2},
+	{id: "gpt-6.1-sol", ctx: 320000, img: true, theos: 4},
+	{id: "gemini-4-argon", ctx: 320000, img: true, theos: 4},
+	{id: "gemini-4-carbon", ctx: 320000, img: true, theos: 4},
+	{id: "claude-sonnet-5-5", ctx: 320000, img: true, theos: 10},
+	{id: "claude-opus-5-5", ctx: 320000, img: true, theos: 20},
+	{id: "muse-wonder", ctx: 320000, img: true, theos: 20},
+	{id: "qwen-3.8-max-prime", ctx: 320000, img: true, theos: 20},
+	{id: "claude-fable-5-2", ctx: 320000, img: true, theos: 30},
+}
+
+var staticCatalog = buildCatalog(staticCatalogSeeds)
 
 // modelSeed 是快照条目的紧凑写法（tools 恒 true，故不进结构体）。
 type modelSeed struct {
@@ -77,6 +79,7 @@ type modelSeed struct {
 	max    int64
 	img    bool
 	reason bool
+	theos  int // theosPerRequest：每次请求单价，0=免费
 }
 
 func buildCatalog(seeds []modelSeed) []provider.ModelInfo {

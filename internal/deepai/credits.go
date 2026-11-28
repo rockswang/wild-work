@@ -148,12 +148,29 @@ func typedError(status int, msg string) error {
 	}
 }
 
-// FetchModelPricing 本渠道无独立费率端点。
+// FetchModelPricing 返回 DeepAI 的按次计价（theosPerRequest）。
 //
-// `theosPerRequest` 是「每次请求的单价」（类似 lingxi 的倍率），不是按 token 计价的
-// 费率表，塞进费率列只会误导；故返回空（面板费率页对该渠道不展示模型价格）。
+// DeepAI 没有独立费率端点，但目录快照里每个模型有确定的 theosPerRequest（每次请求扣的
+// Theos 单价）。它不是按 token 的倍率，所以不伪装成 x倍率；这里把单价写进 Rate，并用
+// Note 标注单位，前端据此展示「N Theos/次」而不是 unknown。
 func (c *Client) FetchModelPricing(a *auth.Auth) ([]provider.ModelPricing, error) {
-	return nil, nil
+	out := make([]provider.ModelPricing, 0, len(staticCatalogSeeds))
+	for _, s := range staticCatalogSeeds {
+		explicit := true
+		p := provider.ModelPricing{
+			Model:    s.id,
+			Channel:  provider.DeepAI.String(),
+			Rate:     float64(s.theos),
+			Explicit: &explicit,
+		}
+		if s.theos == 0 {
+			p.Note = "Free"
+		} else {
+			p.Note = fmt.Sprintf("%d Theos/次", s.theos)
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 // DailyCheckin 本渠道**没有独立签到任务**：签到是 `/theos` 探测的副作用
