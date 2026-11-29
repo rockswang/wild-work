@@ -72,7 +72,7 @@ func chatBody(t *testing.T, effort string) []byte {
 
 // TestIdentityConstantsMatchProtocol 锁定身份块的字符数指纹。
 //
-// 这是准入判据的指纹（协议 §1.2.4 的实测矩阵：cliPrefix 42 + stable 2856 = 2898 才 ✓）。
+// 这是准入判据的指纹（协议 §1.2.4 的实测矩阵：cliPrefix 35 + stable 1229 = 1264 才 ✓）。
 // 任何字符改动（格式化、复制粘贴丢空格）都必须在这里被抓住，而不是等上游回 405 + 3012
 // 并给账号记一次风控冷却。
 func TestIdentityConstantsMatchProtocol(t *testing.T) {
@@ -86,13 +86,13 @@ func TestIdentityConstantsMatchProtocol(t *testing.T) {
 	if got := utf8.RuneCountInString(cliPrefix + stable); got != identityTotalRunes {
 		t.Errorf("身份块合计字符数 = %d，期望 %d", got, identityTotalRunes)
 	}
-	if !strings.HasPrefix(cliPrefix, "You are ZCode, an interactive coding agent") {
+	if !strings.HasPrefix(cliPrefix, "You are ZCode, an interactive agent") {
 		t.Errorf("cliPrefix 文本不符：%q", cliPrefix)
 	}
-	if len(stableSections) != 3 {
-		t.Fatalf("stable 应为 3 段，实际 %d 段", len(stableSections))
+	if len(stableSections) != 1 {
+		t.Fatalf("stable 应为 1 段，实际 %d 段", len(stableSections))
 	}
-	if !strings.HasPrefix(stable, "\nYou are an interactive ZCode agent") {
+	if !strings.HasPrefix(stable, "\nYou are an agent working with the user") {
 		t.Errorf("stable 首段不符：%.40q", stable)
 	}
 }
@@ -107,8 +107,8 @@ func TestIdentityConstantsMatchProtocol(t *testing.T) {
 // （例如一个空格变成全角空格、em dash 变成普通连字符）长度不会变，只有哈希能抓住。
 func TestIdentityTextByteExact(t *testing.T) {
 	const (
-		wantCLI    = "46dd360a22c87a92dfdf29ae2c3011b0f9a014209a7b607f8fcd17a920e5eafa"
-		wantStable = "3fdb43778fddc6a482c91725268a712774d5a090366e2a0df200369fed9f60ef"
+		wantCLI    = "7779642ea44a46963bcdc9c151aa95d4761f17182929e41cb5bff571110af440"
+		wantStable = "aac4ba4cc7b555b3a32704850028e242a6e3045df91d7970f04d18c378e57f40"
 	)
 	if got := sha256Sum(cliPrefix); got != wantCLI {
 		t.Errorf("cliPrefix sha256 = %s，期望 %s（身份块文本必须逐字节一致）", got, wantCLI)
@@ -119,7 +119,7 @@ func TestIdentityTextByteExact(t *testing.T) {
 }
 
 func TestVerifyIdentity(t *testing.T) {
-	good := buildIdentityBlocks("caller", environment("GLM-5.3-Flash"))
+	good := buildIdentityBlocks("caller", false)
 	if err := verifyIdentity(good); err != nil {
 		t.Fatalf("完整身份块应通过校验：%v", err)
 	}
@@ -130,7 +130,7 @@ func TestVerifyIdentity(t *testing.T) {
 		t.Error("空 system 时应被拒")
 	}
 	// 篡改 stable 一个字符 → 必须被拒（长度指纹也会变）。
-	bad := buildIdentityBlocks("caller", environment("x"))
+	bad := buildIdentityBlocks("caller", false)
 	bad[1].(map[string]any)["text"] = officialStable() + "!"
 	if err := verifyIdentity(bad); err == nil {
 		t.Error("stable 被篡改时应被拒")
@@ -152,7 +152,7 @@ func TestRequiredHeadersComplete(t *testing.T) {
 	if got := h.Get(HdrDeviceMid); got != "11111111-2222-4333-8444-555555555555" {
 		t.Errorf("X-Device-Mid = %q", got)
 	}
-	if got := h.Get(HdrUserAgent); got != "ZCode/3.14.3" {
+	if got := h.Get(HdrUserAgent); got != "ZCode/"+AppVersionFallback {
 		t.Errorf("User-Agent = %q", got)
 	}
 	if got := h.Get(HdrPlatform); got != "win32" {
@@ -261,19 +261,29 @@ func TestChatStreamOutboundShape(t *testing.T) {
 	if blockText(system[1]) != officialStable() {
 		t.Error("system[1] 必须是官方 stable 段")
 	}
-	if !strings.Contains(blockText(system[2]), "# Environment") {
-		t.Error("system[2] 应是 # Environment 段")
+	if !strings.Contains(blockText(system[2]), dynamicBehaviorText) {
+		t.Error("system[2] 应以官方动态段开头（4.0.0：dynamicBehavior 等）")
 	}
-	if !strings.Contains(blockText(system[2]), "CALLER-SYSTEM-TEXT") {
-		t.Error("调用方 system 必须合并进第 3 块末尾（绝不是独立第 4 块）")
+	if !strings.HasSuffix(blockText(system[2]), "\n\nCALLER-SYSTEM-TEXT") {
+		t.Error("调用方 system 必须以 \"\\n\\n\" 衔接在第 3 块末尾（官方 join 形态）")
 	}
-	last := system[len(system)-1].(map[string]any)
-	cc, _ := last["cache_control"].(map[string]any)
-	if strOf(cc["type"]) != "ephemeral" {
-		t.Error("只有最后一块应带 cache_control:ephemeral")
+	for i, b := range system {
+		cc, _ := b.(map[string]any)["cache_control"].(map[string]any)
+		if strOf(cc["type"]) != "ephemeral" {
+			t.Errorf("system[%d] 应带 cache_control:ephemeral（4.0.0 三块全打）", i)
+		}
 	}
-	if _, has := system[0].(map[string]any)["cache_control"]; has {
-		t.Error("身份块不应带 cache_control（只给最后一块）")
+
+	// 4.0.0：# Environment / poweredBy / 日期移到首条 user 轮 meta_user。
+	if firstMsgs, ok := gotBody["messages"].([]any); ok && len(firstMsgs) > 0 {
+		if fm, ok := firstMsgs[0].(map[string]any); ok {
+			if fb, ok := fm["content"].([]any); ok && len(fb) > 0 {
+				ft := blockText(fb[0])
+				if !strings.HasPrefix(ft, "<system-reminder>") || !strings.Contains(ft, "# Environment") || !strings.Contains(ft, "Today's date is") {
+					t.Error("首条 user 轮应是 meta_user（system-reminder 含 # Environment / 日期）")
+				}
+			}
+		}
 	}
 
 	// metadata.user_id 必须存在（参考实现 magpie 的 Start Plan 契约）。
@@ -290,7 +300,7 @@ func TestChatStreamOutboundShape(t *testing.T) {
 		t.Errorf("metadata.user_id.account_uuid/session_id 应为空：%+v", mdParsed)
 	}
 
-	// tools 扁平形态 + 最后一个 tool 打缓存断点。
+	// tools 扁平形态（4.0.0：tool 上**不**打缓存断点，官方 dress 只给 system 三块 + 末消息）。
 	tools, _ := gotBody["tools"].([]any)
 	if len(tools) != 1 {
 		t.Fatalf("tools 数 = %d", len(tools))
@@ -302,8 +312,8 @@ func TestChatStreamOutboundShape(t *testing.T) {
 	if _, ok := tool["function"]; ok {
 		t.Error("tools 不得带 OpenAI 的嵌套 function 字段")
 	}
-	if tcc, ok := tool["cache_control"].(map[string]any); !ok || strOf(tcc["type"]) != "ephemeral" {
-		t.Error("最后一个 tool 应带 cache_control 断点")
+	if _, has := tool["cache_control"]; has {
+		t.Error("tool 不得带 cache_control（断点预算 4 = system 三块 + 末消息一个）")
 	}
 
 	// 思考档位：output_config.effort（不是 reasoning_effort）。
@@ -315,7 +325,7 @@ func TestChatStreamOutboundShape(t *testing.T) {
 		t.Error("不得下发 reasoning_effort（本渠道的字段是 output_config.effort）")
 	}
 
-	// 首轮 user 消息带 <system-reminder> 日期块，且 messages 里没有 system 角色消息。
+	// 首轮 user 消息是 4.0.0 的 meta_user 轮，且 messages 里没有 system 角色消息。
 	msgs, _ := gotBody["messages"].([]any)
 	if len(msgs) == 0 {
 		t.Fatal("messages 为空")
@@ -326,12 +336,41 @@ func TestChatStreamOutboundShape(t *testing.T) {
 	}
 	blocks, _ := firstMsg["content"].([]any)
 	if len(blocks) == 0 || !strings.HasPrefix(blockText(blocks[0]), "<system-reminder>") {
-		t.Error("首轮 user 消息应以 <system-reminder> 日期块开头")
+		t.Error("首轮 user 消息应是 <system-reminder> meta_user 轮")
 	}
 	for _, m := range msgs {
 		if strOf(m.(map[string]any)["role"]) == "system" {
 			t.Error("messages 里不得出现 system 角色消息（已提升到顶层 system）")
 		}
+	}
+
+	// 缓存断点总数恰为 4（Anthropic 上限）：system 三块 + 最后一条消息的最后一个块。
+	// 多打一个（例如旧实现对 tools 打点）就会越限，故在这里锁死总数与位置。
+	ncc := 0
+	countCC := func(blocks []any) {
+		for _, b := range blocks {
+			if m, ok := b.(map[string]any); ok {
+				if _, has := m["cache_control"]; has {
+					ncc++
+				}
+			}
+		}
+	}
+	countCC(system)
+	countCC(tools)
+	for _, m := range msgs {
+		b, _ := m.(map[string]any)["content"].([]any)
+		countCC(b)
+	}
+	if ncc != 4 {
+		t.Errorf("cache_control 断点数 = %d，期望 4（system 三块 + 末消息一个）", ncc)
+	}
+	lastBlocks, _ := msgs[len(msgs)-1].(map[string]any)["content"].([]any)
+	if len(lastBlocks) == 0 {
+		t.Fatal("末消息无 content 块")
+	}
+	if lcc, ok := lastBlocks[len(lastBlocks)-1].(map[string]any)["cache_control"].(map[string]any); !ok || strOf(lcc["type"]) != "ephemeral" {
+		t.Error("最后一条消息的最后一个块应带 cache_control:ephemeral")
 	}
 }
 
@@ -382,7 +421,7 @@ func TestIdentityGateBlocksLocally(t *testing.T) {
 
 	// 注入「缺身份块」的构造器：模拟常量被破坏 / 上层改写了 system 结构的场景。
 	orig := identitySystemFn
-	identitySystemFn = func(caller string, env envInfo) []any {
+	identitySystemFn = func(caller string, hasSkill bool) []any {
 		if strings.TrimSpace(caller) == "" {
 			return nil
 		}
