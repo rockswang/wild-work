@@ -32,10 +32,13 @@ func TestApplyAuthTraceExplicitAndGenerated(t *testing.T) {
 	if got := req.Header.Get("token"); got != "tok-123" {
 		t.Fatalf("token = %q", got)
 	}
+	if got := req.Header.Get("loomy-version"); got != AppVersion {
+		t.Fatalf("loomy-version = %q, want %q", got, AppVersion)
+	}
 
-	// 不传（既有入口 applyAuth）= 现生成，且两次不同。
+	// 不传 = 现生成，且两次不同。
 	req2 := httptest.NewRequest(http.MethodPost, "http://x/", nil)
-	applyAuth(req2, a)
+	applyAuthTrace(req2, a, "")
 	gen := req2.Header.Get("traceparent")
 	if gen == "" || gen == tp {
 		t.Fatalf("空 traceparent 应现生成，got %q", gen)
@@ -44,7 +47,7 @@ func TestApplyAuthTraceExplicitAndGenerated(t *testing.T) {
 		t.Fatalf("生成的 traceparent 形状不对: %q", gen)
 	}
 	req3 := httptest.NewRequest(http.MethodPost, "http://x/", nil)
-	applyAuth(req3, a)
+	applyAuthTrace(req3, a, "")
 	if req3.Header.Get("traceparent") == gen {
 		t.Fatal("空 traceparent 每次都应现生成（不得缓存复用）")
 	}
