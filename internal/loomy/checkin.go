@@ -271,8 +271,8 @@ type petWorkEnvelopeData struct {
 
 // pointsRequest 发一次积分面请求（只发 token 头，与官方客户端一致）。
 //
-// 与 applyAuth 的区别是刻意的：applyAuth 用于推理网关（Authorization + token 双写）；
-// 积分面官方只发 token，照抄推理面的双写没有证据支撑，故这里单发。
+// 与 applyAuthTrace 的区别是刻意的：后者用于推理网关（Authorization + token 双写 +
+// traceparent + loomy-version）；官方积分面只发 token，照抄推理面没有证据支撑。
 func (c *Client) pointsRequest(method, path string, a *auth.Auth, body []byte) (*http.Response, []byte, error) {
 	var rdr io.Reader
 	if body != nil {
@@ -282,10 +282,9 @@ func (c *Client) pointsRequest(method, path string, a *auth.Auth, body []byte) (
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("token", session(a))
-	req.Header.Set("traceparent", traceparent())
-	req.Header.Set("loomy-version", AppVersion)
+	// 官方积分面只发 token（points-service.js:123-125）：不带 Accept、traceparent、
+	// loomy-version，也不带 Authorization。
+	applySessionAuth(req, a)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
