@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -121,6 +122,9 @@ type Config struct {
 
 	// ReasoningEfforts 思考强度注入映射初始值（面板保存后经 SetReasoningEfforts 热更新）。
 	ReasoningEfforts map[string]string
+
+	// RepairToolPairing 转发前修补悬空 tool_call 配对（上游断流残留 → 上游整会话拒收 11148）。
+	RepairToolPairing bool
 }
 
 // stickyEntry 粘性路由记录：记录上次路由账号及连续使用次数。
@@ -801,6 +805,21 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if h.ledger != nil {
 		h.ledger.TraceBody(rt.Kind.String(), clientModel, body)
 	}
+	// body_log 开启时额外落盘最近一次完整请求体（诊断 11148 形态用，覆盖写，临时手段）。
+	if ledger.BodyTraceEnabled() {
+		_ = os.WriteFile("data/ledger/fullbody-last.json", body, 0o600)
+	}
+
+	// 悬空 tool_call 修补（repair_tool_pairing）：上游断流会在客户端历史里留下
+	// 「assistant 声明了 tool_calls 但没有对应 tool 结果」的残缺记录，此后每轮
+	// 请求都被上游整体拒收（workbuddy 11148），整个会话报废且换模型无效。
+	// 转发前修补：悬空调用补合成结果、孤儿结果删除；配对完整时零改动零开销。
+	if h.cfg.RepairToolPairing {
+		if fixed, nd, no, mv := repairToolPairing(body); nd > 0 || no > 0 || mv > 0 {
+			log.Printf("tool pairing repaired platform=%s model=%s dangling=%d orphan=%d moved=%d", rt.Kind, clientModel, nd, no, mv)
+			body = fixed
+		}
+	}
 	// 统计/流水的归一 ID：新旧写法（cline-free/x 与 cline/cline-free/x）归一到同一串，
 	// 否则同一模型会在用量榜/请求日志里裂成两行（R59）；其余渠道为恒等变换。
 	// 别名已在上面解析成主力全路径，故记账记的是**主力模型的规范对外 ID**，
@@ -980,7 +999,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Retry-After", retry)
 			}
 		}
-		transparentError(w, res.lastStatus, res.lastBody)
+		transparentError(w, res.lastStatus, humanize11148(res.lastBody))
 		return
 	}
 }
@@ -1124,7 +1143,7 @@ func (h *Handler) serveRotation(
 				// 误以为「工具把这个错误当成了请求级问题」，掩盖了真实原因（issue #117）。
 				log.Printf("upstream error platform=%s uid=%s status=%d kind=%s body=%s（单账号渠道无号可轮换，故原样透传、不冷却）",
 					rt.Kind, acct.UID, status, kind, truncateBody(respBody))
-				transparentError(w, status, respBody)
+				transparentError(w, status, humanize11148(respBody))
 				return
 			}
 			switch kind {
@@ -1436,6 +1455,7 @@ func (h *Handler) serveRotation(
 				// 非流式一次性写回：无分帧时序可依，故不产生窗口速率样本
 				// （前端显示「—」比显示一个端到端假速率更诚实）。
 				statRow.Tok = ct
+				statRow.InTok = pt
 			}
 			statRow.Credit = usageCredit(u)
 		}
