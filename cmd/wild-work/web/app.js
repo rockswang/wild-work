@@ -1110,7 +1110,10 @@ function renderSummary() {
   // （否则用户粘完凭据只看得到一枚「不适用」开关，等于没刷出账号）。
   const naChs = chs0.filter((k) => isVirtualCh(k));
   const naAccts = naChs.reduce((n, k) => n + byCh[k].n, 0);
-  const chs = showNoCredit ? chs0 : chs0.filter((k) => !isVirtualCh(k));
+  let chs = showNoCredit ? chs0 : chs0.filter((k) => !isVirtualCh(k));
+  // 用户手动隐藏的渠道：从汇总条移除，但在末尾保留“已隐藏 N 渠道”入口。
+  const hiddenInSummary = chs.filter((k) => isChannelHidden(k));
+  chs = chs.filter((k) => !isChannelHidden(k));
 
   let total = 0, totalExp = 0, staleChs = 0;
   let html = `<span class="cs-title">积分汇总</span>`;
@@ -1144,6 +1147,11 @@ function renderSummary() {
       + ` role="button" tabindex="0" title="${esc(naTitle)}">`
       + `<span class="cs-n">不适用</span><span class="cs-num">${naAccts}号</span>`
       + `<span class="cs-n">${showNoCredit ? "收起" : "展开"}</span></span>`;
+  }
+  if (hiddenInSummary.length) {
+    html += `<span class="cs-chip clickable cs-hidden" data-hidden-toggle="1" role="button" tabindex="0"`
+      + ` title="有 ${hiddenInSummary.length} 个渠道被隐藏，点击打开渠道显示设置">`
+      + `<span class="cs-n">已隐藏</span><span class="cs-num">${hiddenInSummary.length}渠道</span></span>`;
   }
   html += `<span class="cs-chip cs-total" title="各渠道可用积分合计（不含「不可用」、匿名通道与 Token 计量渠道）">`
     + `<span class="cs-title">合计</span><span class="cs-num">${fmt(total)}</span>`
@@ -1196,6 +1204,68 @@ try { showNoCredit = localStorage.getItem(SHOW_NA_KEY) === "1"; } catch (e) { /*
 function persistShowNoCredit() {
   try { localStorage.setItem(SHOW_NA_KEY, showNoCredit ? "1" : "0"); } catch (e) { /* 忽略 */ }
 }
+
+// hiddenChannels 用户手动隐藏的渠道 key 集合（账号管理页「渠道显示」功能）。
+// 只影响账号区与汇总条的展示，不影响后端路由/签到/额度刷新；持久化到 localStorage。
+const HIDDEN_CH_KEY = "acct-hidden-channels";
+let hiddenChannels = new Set();
+try {
+  const raw = JSON.parse(localStorage.getItem(HIDDEN_CH_KEY) || "[]");
+  if (Array.isArray(raw)) hiddenChannels = new Set(raw.filter((x) => typeof x === "string" && x));
+} catch (e) { hiddenChannels = new Set(); }
+function persistHiddenChannels() {
+  try { localStorage.setItem(HIDDEN_CH_KEY, JSON.stringify(Array.from(hiddenChannels))); } catch (e) { /* 忽略 */ }
+}
+function isChannelHidden(key) { return hiddenChannels.has(String(key || "")); }
+function setChannelHidden(key, hidden) {
+  key = String(key || "");
+  if (!key) return;
+  if (hidden) hiddenChannels.add(key); else hiddenChannels.delete(key);
+  persistHiddenChannels();
+  if (hidden && acctFilter === key) acctFilter = null;
+  renderSummary();
+  renderAccounts();
+  applyAcctFilter();
+}
+function toggleHiddenChannelPicker() {
+  const panel = $("hiddenChPanel");
+  if (!panel) return;
+  panel.classList.toggle("hidden");
+  if (!panel.classList.contains("hidden")) renderHiddenChannelPicker();
+}
+function renderHiddenChannelPicker() {
+  const panel = $("hiddenChPanel");
+  if (!panel) return;
+  const byCh = channelSummaries(state.accounts || []);
+  const keys = chSummariesOrder(byCh);
+  // 也包含当前已隐藏但可能暂无账号的渠道（避免隐藏后找不到入口恢复）
+  for (const k of hiddenChannels) { if (!keys.includes(k)) keys.push(k); }
+  if (!keys.length) {
+    panel.innerHTML = '<div class="hint">暂无可配置的渠道</div>';
+    return;
+  }
+  panel.innerHTML = keys.map((k) => {
+    const c = byCh[k];
+    const n = c ? c.n : 0;
+    const checked = isChannelHidden(k) ? "" : "checked";
+    const label = `${chLabel(k)}${n ? ` (${n}号)` : ""}`;
+    return `<label class="hidden-ch-item"><input type="checkbox" data-hch="${esc(k)}" ${checked}><span>${esc(label)}</span></label>`;
+  }).join("") + `<div class="hidden-ch-actions"><button class="btn tiny" id="btnShowAllChannels">全部显示</button><button class="btn tiny" id="btnHideUnusedChannels">仅留有账号渠道</button></div>`;
+  panel.querySelectorAll("input[data-hch]").forEach((inp) => {
+    inp.addEventListener("change", () => setChannelHidden(inp.dataset.hch, !inp.checked));
+  });
+  const showAll = panel.querySelector("#btnShowAllChannels");
+  if (showAll) showAll.onclick = () => { hiddenChannels.clear(); persistHiddenChannels(); acctFilter = null; renderSummary(); renderAccounts(); applyAcctFilter(); renderHiddenChannelPicker(); };
+  const hideUnused = panel.querySelector("#btnHideUnusedChannels");
+  if (hideUnused) hideUnused.onclick = () => {
+    const by = channelSummaries(state.accounts || []);
+    hiddenChannels = new Set(chSummariesOrder(by).filter((k) => !by[k] || by[k].n === 0));
+    // 也隐藏已知无账号的已隐藏项保持不变
+    persistHiddenChannels(); if (acctFilter && isChannelHidden(acctFilter)) acctFilter = null;
+    renderSummary(); renderAccounts(); applyAcctFilter(); renderHiddenChannelPicker();
+  };
+}
+
 // isNoCreditAcct 该账号是否「无积分概念」：以后端下发的 credits_na 为准（与汇总条同口径，
 // 含 R66 的自定义渠道动态判定），不在前端另维护一份渠道名单。
 // ⚠️ 它只决定「积分区显示不适用 + 隐藏刷新积分入口」，**不决定**是否默认收起（见 isVirtualAcct）。
@@ -1234,10 +1304,11 @@ function applyAcctFilter() {
   grid.querySelectorAll(ACCT_UNIT_SEL).forEach((card) => {
     // 变量名沿用 card：列表行与卡片是同一个「账号单元」，两种视图共用这条判据。
     const key = card.dataset.group || "";
-    // 两道独立过滤，取「与」：① 渠道 chip 筛选；② 收起「不适用」账号。
+    // 三道独立过滤，取「与」：① 渠道 chip 筛选；② 收起「不适用」账号；③ 用户手动隐藏渠道。
     // 必须同时判——筛选到某渠道时也不该把它被收起的「不适用」账号漏出来。
     const naHidden = !showNoCredit && card.dataset.na === "1";
-    const show = !naHidden && (!acctFilter || key === acctFilter);
+    const userHidden = isChannelHidden(key);
+    const show = !naHidden && !userHidden && (!acctFilter || key === acctFilter);
     card.classList.toggle("hidden", !show);
     if (show) shown++;
   });
@@ -1254,9 +1325,14 @@ function applyAcctFilter() {
   if (tip) {
     const total = grid.querySelectorAll(ACCT_UNIT_SEL).length;
     const naTotal = grid.querySelectorAll('.acct-card[data-na="1"], .acct-row[data-na="1"]').length;
-    const hide = total > 0 && shown === 0 && naTotal > 0;
+    const userHiddenTotal = Array.from(grid.querySelectorAll(ACCT_UNIT_SEL)).filter((u) => isChannelHidden(u.dataset.group || "")).length;
+    const hideByNa = total > 0 && shown === 0 && naTotal > 0 && userHiddenTotal === 0;
+    const hideByUser = total > 0 && shown === 0 && userHiddenTotal > 0;
+    const hide = hideByNa || hideByUser;
     tip.classList.toggle("hidden", !hide);
-    if (hide) {
+    if (hideByUser) {
+      tip.textContent = `已隐藏 ${hiddenChannels.size} 个渠道的账号 · 点击上方 ⛭「渠道显示」恢复`;
+    } else if (hideByNa) {
       tip.textContent = `已收起 ${naTotal} 个虚拟账号（oczen/kilo 匿名通道）· 点汇总条末尾的「不适用」展开`;
     }
   }
@@ -1278,11 +1354,30 @@ function bindSummaryFilter() {
     if (target.closest("[data-na-toggle]")) { toggleNoCredit(); return; }
     const chip = target.closest(".cs-chip.clickable");
     if (!chip) return;
+    // 新增：若点到已隐藏渠道 chip，打开设置面板
+    if (chip.classList.contains("cs-hidden")) { toggleHiddenChannelPicker(); return; }
     setAcctFilter(chip.dataset.wg || null);
   };
   el.addEventListener("click", (e) => pick(e.target));
   el.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(e.target); }
+  });
+}
+// bindHiddenChannelButtons 渠道显示/隐藏功能专用绑定（在页面加载后、DOM 就绪时一次绑定）。
+function bindHiddenChannelButtons() {
+  const btn = $("btnShowHiddenChannels");
+  if (!btn) return;
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation(); // 防止冲击 creditSummary 的 click 事件
+    toggleHiddenChannelPicker();
+  });
+  // 关闭面板时点击页面其他区域收起
+  document.addEventListener("click", (e) => {
+    const panel = $("hiddenChPanel");
+    const trigger = $("btnShowHiddenChannels");
+    if (!panel || !trigger) return;
+    const isClickInside = panel.contains(e.target) || trigger.contains(e.target);
+    if (!isClickInside) { panel.classList.add("hidden"); }
   });
 }
 
@@ -5276,6 +5371,7 @@ function bindMainTabs() {
 
   bindFeesTabs(); // 费率面板渠道标签切换（事件委托一次绑定）
   bindSummaryFilter(); // 积分汇总条 chip 点击筛选账号（事件委托一次绑定；**唯一**筛选入口）
+  bindHiddenChannelButtons();
   // 功能按钮条的视图切换（卡片⇄列表）：按本地偏好回显高亮（默认卡片）。
   $("acctViewSeg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-view]");

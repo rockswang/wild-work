@@ -1916,3 +1916,39 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 /* 负数余额（DeepAI 的 Theos 可为负 = 已超额）：如实展示、只上红字，不改写数字。
    免费模型不受影响，具体说明在 title 里（不占版面）。 */
 .credit-neg { color: var(--danger); font-variant-numeric: tabular-nums; }
+
+/* 隐藏渠道面板 */
+.hidden-ch-panel {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 10px;
+  background: #fafbff;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+.hidden-ch-panel.hidden { display: none; }
+.hidden-ch-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #334155;
+  cursor: pointer;
+  user-select: none;
+}
+.hidden-ch-item input { margin: 0; }
+.hidden-ch-actions {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+.cs-chip.cs-hidden {
+  border-style: dashed;
+  color: #64748b;
+  background: #f8fafc;
+}
+.cs-chip.cs-hidden:hover { background: #eef2ff; color: var(--primary); border-color: var(--primary); }

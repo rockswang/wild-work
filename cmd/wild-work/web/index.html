@@ -98,6 +98,7 @@
          刷新积分 / 全部签到 沿用原标识与绑定，视图切换（卡片⇄列表）新增于此。
          与汇总条同宽并排在它上方，避免「添加账号」与「账号页级动作」混在一处。 -->
     <div class="fn-bar" id="acctFnBar">
+      <button class="btn tiny" id="btnShowHiddenChannels" title="管理账号页面渠道显示/隐藏">⛭</button>
       <button class="btn primary" id="btnRefreshAll">刷新积分</button>
       <button class="btn" id="btnCheckinAll">全部签到</button>
       <div class="fn-spacer"></div>
@@ -106,6 +107,7 @@
         <button class="seg-btn" data-view="list">列表</button>
       </div>
     </div>
+    <div id="hiddenChPanel" class="hidden-ch-panel hidden" aria-label="渠道显示设置"></div>
     <div id="creditSummary" class="credit-summary hidden" title="各渠道积分汇总（与账号卡片同源）"></div>
     <!-- 账号区：两种视图（卡片网格 / 列表）在同一容器内互斥渲染，由 app.js 切 .list-mode -->
     <div id="acctList" class="acct-grid"></div>
