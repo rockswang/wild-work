@@ -1924,12 +1924,31 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
   border: 1px solid var(--line, #e5e7eb);
   border-radius: 10px;
   background: #fafbff;
+}
+.hidden-ch-panel.hidden { display: none; }
+.hidden-ch-section { margin-bottom: 10px; }
+.hidden-ch-section:last-of-type { margin-bottom: 6px; }
+.hidden-ch-section-title {
+  font-size: 12px;
+  color: #475569;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.hidden-ch-panel-toggle {
+  font-weight: 600;
+  color: #1e293b;
+}
+.hidden-ch-section .hint {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #64748b;
+}
+.hidden-ch-grid {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 14px;
   align-items: center;
 }
-.hidden-ch-panel.hidden { display: none; }
 .hidden-ch-item {
   display: inline-flex;
   align-items: center;
@@ -1941,10 +1960,9 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 }
 .hidden-ch-item input { margin: 0; }
 .hidden-ch-actions {
-  width: 100%;
   display: flex;
   gap: 8px;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 .cs-chip.cs-hidden {
   border-style: dashed;

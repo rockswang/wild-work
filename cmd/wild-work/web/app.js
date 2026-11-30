@@ -1206,15 +1206,22 @@ function persistShowNoCredit() {
 }
 
 // hiddenChannels 用户手动隐藏的渠道 key 集合（账号管理页「渠道显示」功能）。
-// 只影响账号区与汇总条的展示，不影响后端路由/签到/额度刷新；持久化到 localStorage。
+// 只影响账号区/汇总条展示，以及上方添加账号按钮/面板的可见性；不影响后端路由/签到/额度刷新。
+// 持久化到 localStorage。
 const HIDDEN_CH_KEY = "acct-hidden-channels";
+const HIDE_ADD_PANEL_KEY = "acct-hide-add-panel";
 let hiddenChannels = new Set();
+let hideAddAccountPanel = false;
 try {
   const raw = JSON.parse(localStorage.getItem(HIDDEN_CH_KEY) || "[]");
   if (Array.isArray(raw)) hiddenChannels = new Set(raw.filter((x) => typeof x === "string" && x));
 } catch (e) { hiddenChannels = new Set(); }
+try { hideAddAccountPanel = localStorage.getItem(HIDE_ADD_PANEL_KEY) === "1"; } catch (e) { hideAddAccountPanel = false; }
 function persistHiddenChannels() {
   try { localStorage.setItem(HIDDEN_CH_KEY, JSON.stringify(Array.from(hiddenChannels))); } catch (e) { /* 忽略 */ }
+}
+function persistHideAddAccountPanel() {
+  try { localStorage.setItem(HIDE_ADD_PANEL_KEY, hideAddAccountPanel ? "1" : "0"); } catch (e) { /* 忽略 */ }
 }
 function isChannelHidden(key) { return hiddenChannels.has(String(key || "")); }
 function setChannelHidden(key, hidden) {
@@ -1226,6 +1233,26 @@ function setChannelHidden(key, hidden) {
   renderSummary();
   renderAccounts();
   applyAcctFilter();
+  applyAddAccountVisibility();
+}
+function setHideAddAccountPanel(hidden) {
+  hideAddAccountPanel = !!hidden;
+  persistHideAddAccountPanel();
+  applyAddAccountVisibility();
+  renderHiddenChannelPicker();
+}
+function applyAddAccountVisibility() {
+  const panel = $("addAccountPanel");
+  if (panel) panel.classList.toggle("hidden", hideAddAccountPanel);
+  // 单个添加按钮：按渠道隐藏（仅在面板显示时有意义；隐藏面板时整体已隐藏）
+  document.querySelectorAll("[data-add-ch]").forEach((btn) => {
+    const ch = btn.dataset.addCh || "";
+    btn.classList.toggle("hidden", isChannelHidden(ch));
+  });
+  const btn = $("btnShowHiddenChannels");
+  if (btn) btn.title = hideAddAccountPanel
+    ? "管理渠道显示/隐藏（添加账号面板当前已隐藏）"
+    : "管理账号页面渠道显示/隐藏";
 }
 function toggleHiddenChannelPicker() {
   const panel = $("hiddenChPanel");
@@ -1240,29 +1267,45 @@ function renderHiddenChannelPicker() {
   const keys = chSummariesOrder(byCh);
   // 也包含当前已隐藏但可能暂无账号的渠道（避免隐藏后找不到入口恢复）
   for (const k of hiddenChannels) { if (!keys.includes(k)) keys.push(k); }
-  if (!keys.length) {
-    panel.innerHTML = '<div class="hint">暂无可配置的渠道</div>';
+  // 补齐“添加账号”按钮对应的渠道（即使无账号也可配置是否显示添加按钮）
+  document.querySelectorAll("[data-add-ch]").forEach((btn) => {
+    const k = btn.dataset.addCh;
+    if (k && !keys.includes(k)) keys.push(k);
+  });
+  const sorted = keys.slice().sort((a, b) => {
+    const la = chLabel(a), lb = chLabel(b);
+    return la < lb ? -1 : la > lb ? 1 : 0;
+  });
+  const panelToggle = `<div class="hidden-ch-section"><label class="hidden-ch-item hidden-ch-panel-toggle"><input type="checkbox" id="chkHideAddPanel" ${hideAddAccountPanel ? "checked" : ""}><span>隐藏整个“添加账号”面板</span></label><div class="hint">隐藏后上方所有渠道添加按钮不显示，可在此恢复。</div></div>`;
+  if (!sorted.length) {
+    panel.innerHTML = panelToggle + '<div class="hint">暂无可配置的渠道</div>';
+    const chk = panel.querySelector("#chkHideAddPanel");
+    if (chk) chk.addEventListener("change", () => setHideAddAccountPanel(chk.checked));
     return;
   }
-  panel.innerHTML = keys.map((k) => {
+  const items = sorted.map((k) => {
     const c = byCh[k];
     const n = c ? c.n : 0;
     const checked = isChannelHidden(k) ? "" : "checked";
     const label = `${chLabel(k)}${n ? ` (${n}号)` : ""}`;
     return `<label class="hidden-ch-item"><input type="checkbox" data-hch="${esc(k)}" ${checked}><span>${esc(label)}</span></label>`;
-  }).join("") + `<div class="hidden-ch-actions"><button class="btn tiny" id="btnShowAllChannels">全部显示</button><button class="btn tiny" id="btnHideUnusedChannels">仅留有账号渠道</button></div>`;
+  }).join("");
+  panel.innerHTML = panelToggle
+    + `<div class="hidden-ch-section"><div class="hidden-ch-section-title">渠道显示（取消勾选=隐藏该渠道账号与添加按钮）</div><div class="hidden-ch-grid">${items}</div></div>`
+    + `<div class="hidden-ch-actions"><button class="btn tiny" id="btnShowAllChannels">全部显示</button><button class="btn tiny" id="btnHideUnusedChannels">仅留有账号渠道</button></div>`;
+  const chkPanel = panel.querySelector("#chkHideAddPanel");
+  if (chkPanel) chkPanel.addEventListener("change", () => setHideAddAccountPanel(chkPanel.checked));
   panel.querySelectorAll("input[data-hch]").forEach((inp) => {
     inp.addEventListener("change", () => setChannelHidden(inp.dataset.hch, !inp.checked));
   });
   const showAll = panel.querySelector("#btnShowAllChannels");
-  if (showAll) showAll.onclick = () => { hiddenChannels.clear(); persistHiddenChannels(); acctFilter = null; renderSummary(); renderAccounts(); applyAcctFilter(); renderHiddenChannelPicker(); };
+  if (showAll) showAll.onclick = () => { hiddenChannels.clear(); persistHiddenChannels(); acctFilter = null; renderSummary(); renderAccounts(); applyAcctFilter(); applyAddAccountVisibility(); renderHiddenChannelPicker(); };
   const hideUnused = panel.querySelector("#btnHideUnusedChannels");
   if (hideUnused) hideUnused.onclick = () => {
     const by = channelSummaries(state.accounts || []);
     hiddenChannels = new Set(chSummariesOrder(by).filter((k) => !by[k] || by[k].n === 0));
-    // 也隐藏已知无账号的已隐藏项保持不变
     persistHiddenChannels(); if (acctFilter && isChannelHidden(acctFilter)) acctFilter = null;
-    renderSummary(); renderAccounts(); applyAcctFilter(); renderHiddenChannelPicker();
+    renderSummary(); renderAccounts(); applyAcctFilter(); applyAddAccountVisibility(); renderHiddenChannelPicker();
   };
 }
 
@@ -1630,6 +1673,7 @@ function renderAccounts() {
   const listMode = acctView === "list";
   grid.classList.toggle("list-mode", listMode);
   grid.innerHTML = listMode ? acctGroupsHtml() : state.accounts.map(acctCardHtml).join("");
+  applyAddAccountVisibility();
 }
 
 function renderTimes() {
@@ -5372,6 +5416,7 @@ function bindMainTabs() {
   bindFeesTabs(); // 费率面板渠道标签切换（事件委托一次绑定）
   bindSummaryFilter(); // 积分汇总条 chip 点击筛选账号（事件委托一次绑定；**唯一**筛选入口）
   bindHiddenChannelButtons();
+  applyAddAccountVisibility(); // 隐藏面板/按钮的首次应用
   // 功能按钮条的视图切换（卡片⇄列表）：按本地偏好回显高亮（默认卡片）。
   $("acctViewSeg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-view]");

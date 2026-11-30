@@ -47,7 +47,7 @@
     <!-- ===== Tab: 账号管理 ===== -->
     <div class="mtab-body" id="mtabAccounts">
     <div class="panel-head">
-      <div class="panel-actions-wrap">
+      <div class="panel-actions-wrap" id="addAccountPanel">
         <!-- 渠道添加六列 grid，**占满整行宽度**（六列等宽、按钮在格内拉伸）；
              行数由渠道数决定（6 列 × 3 行 + 尾部 2 格）。
              摆位由 DOM 顺序决定（行主序自然流），勿再写内联 grid-column/grid-row：
@@ -65,31 +65,31 @@
                会落到 --primary（现与 --ch-wb 同值，改色板时就静默错色）。 -->
         <!-- 旧 Qoder 渠道已下线（代码保留，仅删界面入口） -->
         <div class="pa-group pa-right">
-          <button class="btn primary alt chatgpt" id="btnAddChatGPT" title="ChatGPT 网页逆向通道：凭据需从浏览器登录后粘贴（chatgpt.com 境内不可达，须先配代理）">＋ ChatGPT Web</button>
-          <button class="btn primary alt cline" id="btnAddCline" title="免费池渠道：粘贴官方 API Key，须为多个独立账号各自的 Key">＋ Cline</button>
-          <button class="btn primary alt codearts" id="btnAddCodeArts" title="CodeArts（华为云）：PKCE 授权登录，支持多账号；免费额度按 UTC+8 自然日重置">＋ CodeArts</button>
-          <button class="btn primary alt deepai" id="btnAddDeepAI" title="DeepAI Code：桌面端网页逆向通道；粘贴桌面端 API Key，或（后续）浏览器登录 / 粘贴回调地址 / 导入桌面凭据。每日免费额度按机器指纹发放，请一账号一 Key">＋ DeepAI Code</button>
-          <button class="btn primary alt gemini" id="btnAddGemini" title="Gemini（Google Code Assist）：本机回调授权登录，支持多账号">＋ Gemini</button>
-          <button class="btn primary alt lobsterai" id="btnAddLobsterAI" title="LobsterAI（有道龙虾）：本机回调授权登录，支持多账号">＋ LobsterAI</button>
-          <button class="btn primary alt loomy" id="btnAddLoomy">＋ Loomy</button>
-          <button class="btn primary alt minimax" id="btnAddMiniMax" title="MiniMax Code（中国版）：设备码授权登录，支持多账号">＋ MiniMax</button>
-          <button class="btn primary alt modelscope" id="btnAddModelScope" title="ModelScope（魔搭国内站 api-inference.modelscope.cn）：粘贴 ms- Access Token，须已绑定阿里云账号并完成实名认证，token 区域须为国内站">＋ ModelScope</button>
-          <button class="btn primary alt modelscopeai" id="btnAddModelScopeAI" title="ModelScopeAI（魔搭国际站 api-inference.modelscope.ai）：粘贴 ms- Access Token，须已绑定阿里云账号并完成实名认证；两区 token 不通用">＋ ModelScopeAI</button>
-          <button class="btn primary alt monkeycode" id="btnAddMonkeyCode">＋ MonkeyCode</button>
-          <button class="btn primary alt officeace" id="btnAddOfficeAce" title="华为云果办：从本机 OfficeAce 客户端导入或自助 OAuth 登录">＋ OfficeAce</button>
-          <button class="btn primary alt qodercn" id="btnAddQoderCN">＋ QoderCN</button>
-          <button class="btn primary alt qodercom" id="btnAddQoderCOM">＋ QoderCOM</button>
-          <button class="btn primary alt teleagent" id="btnAddTeleAgent" title="TeleAgent（中国电信 TeleAI 超级 Cowork）：粘贴官方桌面端 X-Token；由本工具自动续期，与官方桌面端同时运行会互踢">＋ TeleAgent</button>
-          <button class="btn primary alt trae" id="btnAddTrae">＋ TraeWork</button>
-          <button class="btn primary alt comate" id="btnAddComate" title="WPS Comate 渠道：粘贴浏览器 Cookie 里的 wps_sid，须为多个独立 WPS 账号各自的 sid">＋ WPS Comate</button>
-          <button class="btn primary alt lingxi" id="btnAddLingxi" title="WPS 灵犀渠道：粘贴 lingxi.kdocs.cn 的 wps_sid Cookie，须灵犀侧已开通（有智点余额），须为多个独立 WPS 账号各自的 sid">＋ WPS 灵犀</button>
-          <button class="btn primary alt wbai" id="btnAddWBAI">＋ WorkBuddyAI</button>
-          <button class="btn primary alt wb" id="btnAddWB">＋ WorkBuddyCN</button>
-          <button class="btn primary alt zcode" id="btnAddZCode" title="ZCode（智谱）：设备授权登录；积分领取依赖网页验证码，本工具不自动领取">＋ ZCode</button>
-          <button class="btn primary alt qwenwork" id="btnAddQwen">＋ 千问办公</button>
-          <button class="btn primary alt raccoon" id="btnAddRaccoon">＋ 小浣熊</button>
-          <button class="btn primary alt glm" id="btnAddGLM" title="体验渠道：仅文本对话，不支持工具调用/多模态">＋ 智谱清言</button>
-          <button class="btn primary alt doubao" id="btnAddDoubao" title="豆包（ByteDance Doubao）渠道">＋ 豆包</button>
+          <button class="btn primary alt chatgpt" id="btnAddChatGPT" data-add-ch="chatgpt" title="ChatGPT 网页逆向通道：凭据需从浏览器登录后粘贴（chatgpt.com 境内不可达，须先配代理）">＋ ChatGPT Web</button>
+          <button class="btn primary alt cline" id="btnAddCline" data-add-ch="cline" title="免费池渠道：粘贴官方 API Key，须为多个独立账号各自的 Key">＋ Cline</button>
+          <button class="btn primary alt codearts" id="btnAddCodeArts" data-add-ch="codearts" title="CodeArts（华为云）：PKCE 授权登录，支持多账号；免费额度按 UTC+8 自然日重置">＋ CodeArts</button>
+          <button class="btn primary alt deepai" id="btnAddDeepAI" data-add-ch="deepai" title="DeepAI Code：桌面端网页逆向通道；粘贴桌面端 API Key，或（后续）浏览器登录 / 粘贴回调地址 / 导入桌面凭据。每日免费额度按机器指纹发放，请一账号一 Key">＋ DeepAI Code</button>
+          <button class="btn primary alt gemini" id="btnAddGemini" data-add-ch="gemini" title="Gemini（Google Code Assist）：本机回调授权登录，支持多账号">＋ Gemini</button>
+          <button class="btn primary alt lobsterai" id="btnAddLobsterAI" data-add-ch="lobsterai" title="LobsterAI（有道龙虾）：本机回调授权登录，支持多账号">＋ LobsterAI</button>
+          <button class="btn primary alt loomy" id="btnAddLoomy" data-add-ch="loomy">＋ Loomy</button>
+          <button class="btn primary alt minimax" id="btnAddMiniMax" data-add-ch="minimax" title="MiniMax Code（中国版）：设备码授权登录，支持多账号">＋ MiniMax</button>
+          <button class="btn primary alt modelscope" id="btnAddModelScope" data-add-ch="modelscope" title="ModelScope（魔搭国内站 api-inference.modelscope.cn）：粘贴 ms- Access Token，须已绑定阿里云账号并完成实名认证，token 区域须为国内站">＋ ModelScope</button>
+          <button class="btn primary alt modelscopeai" id="btnAddModelScopeAI" data-add-ch="modelscopeai" title="ModelScopeAI（魔搭国际站 api-inference.modelscope.ai）：粘贴 ms- Access Token，须已绑定阿里云账号并完成实名认证；两区 token 不通用">＋ ModelScopeAI</button>
+          <button class="btn primary alt monkeycode" id="btnAddMonkeyCode" data-add-ch="monkeycode">＋ MonkeyCode</button>
+          <button class="btn primary alt officeace" id="btnAddOfficeAce" data-add-ch="officeace" title="华为云果办：从本机 OfficeAce 客户端导入或自助 OAuth 登录">＋ OfficeAce</button>
+          <button class="btn primary alt qodercn" id="btnAddQoderCN" data-add-ch="qodercn">＋ QoderCN</button>
+          <button class="btn primary alt qodercom" id="btnAddQoderCOM" data-add-ch="qodercom">＋ QoderCOM</button>
+          <button class="btn primary alt teleagent" id="btnAddTeleAgent" data-add-ch="teleagent" title="TeleAgent（中国电信 TeleAI 超级 Cowork）：粘贴官方桌面端 X-Token；由本工具自动续期，与官方桌面端同时运行会互踢">＋ TeleAgent</button>
+          <button class="btn primary alt trae" id="btnAddTrae" data-add-ch="traework">＋ TraeWork</button>
+          <button class="btn primary alt comate" id="btnAddComate" data-add-ch="comate" title="WPS Comate 渠道：粘贴浏览器 Cookie 里的 wps_sid，须为多个独立 WPS 账号各自的 sid">＋ WPS Comate</button>
+          <button class="btn primary alt lingxi" id="btnAddLingxi" data-add-ch="lingxi" title="WPS 灵犀渠道：粘贴 lingxi.kdocs.cn 的 wps_sid Cookie，须灵犀侧已开通（有智点余额），须为多个独立 WPS 账号各自的 sid">＋ WPS 灵犀</button>
+          <button class="btn primary alt wbai" id="btnAddWBAI" data-add-ch="workbuddyai">＋ WorkBuddyAI</button>
+          <button class="btn primary alt wb" id="btnAddWB" data-add-ch="workbuddy">＋ WorkBuddyCN</button>
+          <button class="btn primary alt zcode" id="btnAddZCode" data-add-ch="zcode" title="ZCode（智谱）：设备授权登录；积分领取依赖网页验证码，本工具不自动领取">＋ ZCode</button>
+          <button class="btn primary alt qwenwork" id="btnAddQwen" data-add-ch="qwenwork">＋ 千问办公</button>
+          <button class="btn primary alt raccoon" id="btnAddRaccoon" data-add-ch="raccoon">＋ 小浣熊</button>
+          <button class="btn primary alt glm" id="btnAddGLM" data-add-ch="glm" title="体验渠道：仅文本对话，不支持工具调用/多模态">＋ 智谱清言</button>
+          <button class="btn primary alt doubao" id="btnAddDoubao" data-add-ch="doubao" title="豆包（ByteDance Doubao）渠道">＋ 豆包</button>
           <button class="btn primary alt custom" id="btnOpenCustomModels" title="自定义模型（OpenAI 兼容）：接入任意兼容端点，Provider 与模型都在一个弹窗里增删改">＋ 自定义模型</button>
         </div>
       </div>
