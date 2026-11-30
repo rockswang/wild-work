@@ -781,6 +781,8 @@ var (
 		string(provider.Doubao):  true,
 		string(provider.Lingxi):  true,
 		string(provider.ChatGPT): true,
+		// TeleAgent：漏了它 ⇒ 该渠道 token 与请求都不进平台概览表，且工具不报错。
+		string(provider.TeleAgent): true,
 	}
 )
 

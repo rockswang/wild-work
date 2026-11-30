@@ -100,6 +100,12 @@ const (
 	// 额度是真实积分（术语「Theos」），但**每日免费额度按机器指纹发放** ⇒ 每个账号各持
 	// 一枚机器指纹，不可共用（见 internal/deepai 包注释）。
 	DeepAI Kind = "deepai"
+	// TeleAgent 中国电信 TeleAI「超级 Cowork」（agent.teleai.com.cn）：粘贴型渠道，
+	// 凭据是官方桌面端的 X-Token（与桌面端**共用**，/cowork/auth/token-refresh 会轮换），
+	// 对话面 OpenAI 兼容但必须用 X-SuperAgent v1 HMAC 签名（详见 internal/teleagent）。
+	// 本工具按 6 小时自动 refresh 并落盘，桌面端同时运行会被顶下线；有每日登录积分签到，
+	// 有积分明细。
+	TeleAgent Kind = "teleagent"
 	// Doubao 豆包（ByteDance，www.doubao.com「工作模式」）：粘贴/扫码型渠道，
 	// 凭据是网页登录 Cookie（sessionid 等）。对话走**桌面客户端身份**（aid=582478、
 	// agent_mode=1 工作模式），不需要 a_bogus 签名；上游无 refresh 端点 ⇒ 无自动续期，
@@ -131,7 +137,7 @@ func BuiltinKinds() map[string]bool {
 var builtinKindList = []Kind{
 	WorkBuddy, WorkBuddyAI, TraeWork, Qoder, QoderCN, QoderCOM,
 	QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, Oczen, GLM, Cline, OfficeAce, Kilo, Minimax, LobsterAI,
-	Gemini, CodeArts, DeepAI, ZCode, Comate, Lingxi, ModelScope, ModelScopeAI, Doubao, ChatGPT,
+	Gemini, CodeArts, DeepAI, ZCode, Comate, Lingxi, ModelScope, ModelScopeAI, Doubao, ChatGPT, TeleAgent,
 }
 
 // DisplayNames 渠道**显示名**的 Go 侧真源（面板文案、`/v1/models` 之外的展示处同源）。
@@ -169,6 +175,8 @@ var DisplayNames = map[Kind]string{
 	ModelScopeAI: "ModelScopeAI",
 	// 显示名刻意写「Web」：与官方 OpenAI API 区分，说明这是网页逆向通道。
 	ChatGPT: "ChatGPT Web",
+	// 官方产品名是 TeleAgent（TeleAI 超级 Cowork），保留厂商前缀便于与其它渠道区分。
+	TeleAgent: "TeleAgent",
 }
 
 // DisplayName 渠道显示名；未登记时退回渠道 kind 本身（自定义渠道就走这条）。
@@ -591,6 +599,33 @@ type Upstream interface {
 	// 上游未返回 usage 时为 nil（调用方记 0 token + 请求数）。
 	Stream(w http.ResponseWriter, r io.Reader, model string) (map[string]any, error)
 	Aggregate(r io.Reader, model string) (map[string]any, error)
+}
+
+// AccessTokenRefresher 是可选的渠道能力：没有独立 refresh token、靠轮换
+// access token 自身续期的上游（如 TeleAgent）实现它。未实现的渠道仍只认
+// RefreshToken —— 例如 ModelScope 的 ms- token 根本没有续期端点。
+type AccessTokenRefresher interface {
+	SupportsAccessTokenRefresh() bool
+}
+
+// CanRefreshToken 判断某个账号是否值得调用 Upstream.RefreshToken。
+// 有 refresh token 一律放行（既有渠道）；只有实现并声明能力的渠道允许
+// 仅凭 access token 续期，避免把「无续期端点」的粘贴型渠道误判成可刷新。
+func CanRefreshToken(a *auth.Auth, up Upstream) bool {
+	if a == nil {
+		return false
+	}
+	if a.RefreshTokenValue() != "" {
+		return true
+	}
+	if strings.TrimSpace(a.AccessTokenValue()) == "" {
+		return false
+	}
+	if up == nil {
+		return false
+	}
+	cap, ok := up.(AccessTokenRefresher)
+	return ok && cap.SupportsAccessTokenRefresh()
 }
 
 // ImageRequest 是生图/改图的入参（provider 无关形状，不绑定任何上游协议）。

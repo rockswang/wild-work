@@ -575,6 +575,16 @@ func LoadChatGPTDir(dir string) ([]*Auth, error) {
 	return loadPrefixed(dir, "chatgpt")
 }
 
+// LoadTeleAgentDir 扫描 TeleAgent 渠道凭证（teleagent-*.json）。
+//
+// 粘贴型渠道：凭据是官方桌面端的 X-Token（一枚 token = 一个账号），存于 AccessToken；
+// token 与桌面端共用、refresh 会立即轮换 ⇒ 由本工具按 6 小时节奏自动 refresh 并落盘，
+// 官方桌面端若同时运行会被顶下线。客户端标识（install_id/device_id/app_version）
+// 持久化在嵌套 auth.extra 里。
+func LoadTeleAgentDir(dir string) ([]*Auth, error) {
+	return loadPrefixed(dir, "teleagent")
+}
+
 // LoadModelscopeDir 扫描魔搭国内站凭证（modelscope-*.json）。
 // 粘贴型渠道：凭据是面板手工粘贴的 `ms-` Access Token（一枚 token = 一个账号，
 // 真多 token 池），存于 AccessToken；token 无 refresh 端点 ⇒ 无保活/无签到。

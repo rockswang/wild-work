@@ -79,6 +79,7 @@
           <button class="btn primary alt officeace" id="btnAddOfficeAce" title="华为云果办：从本机 OfficeAce 客户端导入或自助 OAuth 登录">＋ OfficeAce</button>
           <button class="btn primary alt qodercn" id="btnAddQoderCN">＋ QoderCN</button>
           <button class="btn primary alt qodercom" id="btnAddQoderCOM">＋ QoderCOM</button>
+          <button class="btn primary alt teleagent" id="btnAddTeleAgent" title="TeleAgent（中国电信 TeleAI 超级 Cowork）：粘贴官方桌面端 X-Token；由本工具自动续期，与官方桌面端同时运行会互踢">＋ TeleAgent</button>
           <button class="btn primary alt trae" id="btnAddTrae">＋ TraeWork</button>
           <button class="btn primary alt comate" id="btnAddComate" title="WPS Comate 渠道：粘贴浏览器 Cookie 里的 wps_sid，须为多个独立 WPS 账号各自的 sid">＋ WPS Comate</button>
           <button class="btn primary alt lingxi" id="btnAddLingxi" title="WPS 灵犀渠道：粘贴 lingxi.kdocs.cn 的 wps_sid Cookie，须灵犀侧已开通（有智点余额），须为多个独立 WPS 账号各自的 sid">＋ WPS 灵犀</button>
@@ -296,6 +297,45 @@
     </div>
     <div class="modal-actions">
       <button class="btn small" id="btnGLMCancel">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- TeleAgent：粘贴官方桌面端 X-Token（由本工具自动续期；签名协议见 internal/teleagent） -->
+<div class="overlay hidden" id="teleAgentOverlay">
+  <div class="modal modal-wide">
+    <div class="modal-title">添加 TeleAgent 账号</div>
+    <div class="modal-body settings-body">
+      <div class="cfg-section">
+        <div class="cfg-heading">获取 X-Token</div>
+        <ol class="glm-steps">
+          <li>先在官方桌面端登录，打开开发者工具（Network），任意 <code>/superCowork/sapi</code> 请求的请求头里复制 <code>X-Token</code>；<code>app-auth/token.json</code> 是 Electron safeStorage 密文，不能直接读取。</li>
+          <li>同一账号<b>不要同时运行</b>官方桌面端：本工具会自动续期并轮换 token，桌面端若在运行会被顶下线（反之亦然）。</li>
+          <li>token 形如三段式 JWT（<code>xxx.yyy.zzz</code>），仅保存在本机 <code>auths/</code>，不会外传。</li>
+        </ol>
+        <textarea id="teleAgentTokenInput" class="input grow" spellcheck="false" autocomplete="off"
+                  placeholder="粘贴 X-Token（xxx.yyy.zzz）" style="width:100%;min-height:110px;font-family:ui-monospace,monospace"></textarea>
+      </div>
+
+      <div class="glm-warn">
+        <div class="glm-warn-title">⚠️ 与桌面端共用同一枚登录凭据</div>
+        <ol>
+          <li>本工具<b>会自动刷新</b> token（每 6 小时一轮，临近过期时请求路径也会先刷），刷新后立即落盘。</li>
+          <li>上游 refresh 会立即轮换凭据：官方桌面端若同时使用会被顶下线；只在本工具里用即可，客户端不用管。</li>
+          <li>若自动刷新失败（例如桌面端抢先轮换），卡片上会出现 ⟳，重新粘贴一枚新 token 即可恢复。</li>
+          <li>积分按 TeleAgent 账号计：同一账号重复粘贴不会扩额度。</li>
+        </ol>
+      </div>
+
+      <div class="hint">
+        渠道模型：<code>chat-pro</code>（智能）、<code>chat-flagship</code>（旗舰）、<code>chat-flash</code>（极速），
+        路由前缀为 <code>teleagent/</code>。对话与积分明细均为上游真实口径，签到 = 每日登录积分领取。
+      </div>
+      <div id="teleAgentErr" class="hint" style="color:var(--danger);min-height:18px"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn small" id="btnTeleAgentCancel">取消</button>
+      <button class="btn primary small" id="btnTeleAgentSubmit">验证并添加</button>
     </div>
   </div>
 </div>

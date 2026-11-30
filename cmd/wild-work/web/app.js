@@ -757,8 +757,8 @@ function renderTopbar() {
 }
 
 // 渠道显示名与 CSS 短类名（后端 group / 费率 channel 均为 provider.Kind）。
-const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", monkeycode: "MonkeyCode", raccoon: "小浣熊", loomy: "Loomy", oczen: "OpenCodeZen", kilo: "Kilo", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", deepai: "DeepAI Code", cline: "Cline", officeace: "OfficeAce", comate: "WPS Comate", lingxi: "WPS 灵犀", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", doubao: "豆包", chatgpt: "ChatGPT Web" };
-const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", monkeycode: "monkeycode", raccoon: "raccoon", loomy: "loomy", oczen: "oczen", kilo: "kilo", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", deepai: "deepai", cline: "cline", officeace: "officeace", comate: "comate", lingxi: "lingxi", modelscope: "modelscope", modelscopeai: "modelscopeai", doubao: "doubao", chatgpt: "chatgpt" };
+const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", monkeycode: "MonkeyCode", raccoon: "小浣熊", loomy: "Loomy", oczen: "OpenCodeZen", kilo: "Kilo", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", deepai: "DeepAI Code", cline: "Cline", officeace: "OfficeAce", comate: "WPS Comate", lingxi: "WPS 灵犀", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", doubao: "豆包", chatgpt: "ChatGPT Web", teleagent: "TeleAgent" };
+const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", monkeycode: "monkeycode", raccoon: "raccoon", loomy: "loomy", oczen: "oczen", kilo: "kilo", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", deepai: "deepai", cline: "cline", officeace: "officeace", comate: "comate", lingxi: "lingxi", modelscope: "modelscope", modelscopeai: "modelscopeai", doubao: "doubao", chatgpt: "chatgpt", teleagent: "teleagent" };
 const chLabel = (k) => CH_LABEL[k] || k;
 const chClass = (k) => CH_CLASS[k] || "custom";
 // ---------- 图表配色：与徽章同源，但保证同图任意两条线颜色可辨 ----------
@@ -924,7 +924,7 @@ const isVirtualCh = (g) => VIRTUAL_ACCOUNTS.has(String(g || "workbuddy"));
 // 这种**不能自愈**的形态（客户端导入只拿得到不过期的网关 Basic），此时同样只能重新登录
 // 才能恢复积分/签到 —— 徽标与 ⟳ 入口由同一处逻辑驱动（见 renderAccounts 的 needRelogin）。
 // Lingxi 纳入（灵犀登录态失效可 ⟳ 重登：CDP 自动登录流 login_lingxi）。
-const RELOGIN_CHANNELS = new Set(["workbuddy", "workbuddyai", "traework", "qoder", "qodercn", "qodercom", "qwenwork", "raccoon", "officeace", "lingxi", "modelscope", "modelscopeai", "chatgpt"]);
+const RELOGIN_CHANNELS = new Set(["workbuddy", "workbuddyai", "traework", "qoder", "qodercn", "qodercom", "qwenwork", "raccoon", "officeace", "lingxi", "modelscope", "modelscopeai", "chatgpt", "teleagent"]);
 // ChatGPT Web：粘贴型渠道（Cookie 族 + Authorization），重登入口 = 同一个粘贴弹层。
 // 登录态失效（401 not_login）是**可自愈标记**（R76/R96），用户重贴凭据即可恢复 ——
 // 不放进 RELOGIN_CHANNELS 的话卡片上连 ⟳ 都不出现，账号就只有「删了重加」一条路。
@@ -2161,6 +2161,13 @@ function promptLogin(channel) {
     return;
   }
 
+  // TeleAgent：唯一入口是粘贴官方桌面端的 X-Token（桌面端用 Keychain 加密存放，
+  // 本工具不碰系统钥匙串）。token 与桌面端共用，重登/重贴即可恢复。
+  if (channel === "teleagent") {
+    openTeleAgentDialog();
+    return;
+  }
+
   // OfficeAce（华为云果办）：主按钮走自助 OAuth（打开华为云授权页），
   // 次按钮回退到「从本机 OfficeAce 客户端导入」。
   if (channel === "officeace") {
@@ -2340,6 +2347,8 @@ async function startLogin(channel, accountLabel, proxy) {
   // 否则 ⟳ 会打 /api/login/start 并报 unknown login provider（死按钮）。
   if (isModelScopeCh(channel)) return promptLogin(channel);
   if (channel === "chatgpt") return promptLogin(channel);
+  // TeleAgent 同理：⟳ 直接弹 X-Token 粘贴层，不走 /api/login/start。
+  if (channel === "teleagent") return promptLogin(channel);
   // 渠道分派：OfficeAce 是**两步**流程（华为云授权码 + 云端轮询捕获），专属入口是
   // startOfficeAceWebLogin（→ POST /api/login/officeace_auto）。它与下面
   // `POST /api/login/start` 的形态不同——后者一次调用就返回 auth_url，且后端
@@ -2848,6 +2857,42 @@ function cancelComateLogin() {
   api("/api/login/comate_qr_cancel", {}).catch(() => {});
   api("/api/login/comate_browser_cancel", {}).catch(() => {});
   $("comateOverlay").classList.add("hidden");
+}
+
+// openTeleAgentDialog 打开 TeleAgent 的 X-Token 粘贴层。
+function openTeleAgentDialog() {
+  $("teleAgentTokenInput").value = "";
+  $("teleAgentErr").textContent = "";
+  $("teleAgentOverlay").classList.remove("hidden");
+  setTimeout(() => $("teleAgentTokenInput").focus(), 30);
+}
+
+// submitTeleAgentToken 提交官方桌面端的 X-Token。
+// 后端先解 JWT 取身份、再调一次只读用户中心探针（零积分消耗），通过后才落盘。
+// token 与官方桌面端共用：导入前请关闭桌面端，否则它启动/每 6 小时的自动刷新
+// 会轮换 token 并把本工具这份顶成失效。
+async function submitTeleAgentToken() {
+  const token = ($("teleAgentTokenInput").value || "").trim();
+  if (!token) { $("teleAgentErr").textContent = "请粘贴 X-Token"; return; }
+  if (token.split(".").length !== 3) {
+    $("teleAgentErr").textContent = "X-Token 应为三段式 JWT（形如 xxx.yyy.zzz）";
+    return;
+  }
+  const btn = $("btnTeleAgentSubmit");
+  btn.disabled = true;
+  $("teleAgentErr").textContent = "验证中…";
+  try {
+    await api("/api/login/teleagent_token", { token });
+    $("teleAgentOverlay").classList.add("hidden");
+    $("teleAgentTokenInput").value = "";
+    toast("TeleAgent 账号已添加");
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    $("teleAgentErr").textContent = e.message || "验证失败";
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 // submitClineKey 提交用户粘贴的 Cline 官方 API Key。
@@ -3435,6 +3480,7 @@ const RESERVED_CHANNEL_NAMES = new Set([
   "modelscope", "modelscopeai",
   "doubao", // 豆包（扫码/Cookie 渠道）
   "chatgpt", // ChatGPT 网页逆向通道
+  "teleagent", // TeleAgent（中国电信 TeleAI）
   "cline-free", // ModelNamespaces：上游 ID 自带命名空间，自定义渠道不得占用
 ]);
 let editCustomChannels = [];
@@ -4460,6 +4506,9 @@ function bind() {
   $("btnAddCline").onclick = () => promptLogin("cline");
   $("btnClineSubmit").onclick = submitClineKey;
   $("btnClineCancel").onclick = () => $("clineOverlay").classList.add("hidden");
+  $("btnAddTeleAgent").onclick = () => promptLogin("teleagent");
+  $("btnTeleAgentSubmit").onclick = submitTeleAgentToken;
+  $("btnTeleAgentCancel").onclick = () => $("teleAgentOverlay").classList.add("hidden");
   $("btnAddComate").onclick = () => openComateDialog();
   $("btnComateQrStart").onclick = () => startComateQr();
   $("btnAddDoubao").onclick = () => openDoubaoDialog();

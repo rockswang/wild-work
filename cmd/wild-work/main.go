@@ -68,6 +68,7 @@ import (
 	"wild-work/internal/server"
 	"wild-work/internal/stats"
 	"wild-work/internal/systray"
+	"wild-work/internal/teleagent"
 	"wild-work/internal/traework"
 	"wild-work/internal/upstream"
 	"wild-work/internal/workbuddyai"
@@ -282,8 +283,14 @@ func main() {
 	if err != nil {
 		fatal("读取 DeepAI 账号目录失败：%v", err)
 	}
-	log.Printf("loaded accounts: workbuddy=%d %s, traework=%d, qoder=%d, qodercn=%d, qodercom=%d, workbuddyai=%d, qwenwork=%d, glm=%d, monkeycode=%d, raccoon=%d, loomy=%d, cline=%d, comate=%d, lingxi=%d, modelscope=%d, modelscopeai=%d, officeace=%d, oczen=%d(匿名), kilo=%d(匿名), minimax=%d, lobsterai=%d, zcode=%d, gemini=%d, codearts=%d, deepai=%d, doubao=%d, chatgpt=%d from %s",
-		len(wbAuths), cfg.Region, len(trAuths), len(qdAuths), len(qcnAuths), len(qcmAuths), len(wbaAuths), len(qwAuths), len(glmAuths), len(mcAuths), len(rcAuths), len(lmAuths), len(clAuths), len(cmAuths), len(lxAuths), len(msAuths), len(msaiAuths), len(oaAuths), len(ocAuths), len(kiAuths), len(mimAuths), len(lobAuths), len(zcdAuths), len(gemAuths), len(caAuths), len(daiAuths), len(dbAuths), len(cgAuths), cfg.AuthDir)
+	// TeleAgent：粘贴官方桌面端 X-Token 的渠道。token 由本工具自动 refresh 并落盘，
+	// 官方桌面端若同时运行会被轮换顶下线（owner 决议：客户端不管）。
+	taAuths, err := auth.LoadTeleAgentDir(cfg.AuthDir)
+	if err != nil {
+		fatal("读取 TeleAgent 账号目录失败：%v", err)
+	}
+	log.Printf("loaded accounts: workbuddy=%d %s, traework=%d, qoder=%d, qodercn=%d, qodercom=%d, workbuddyai=%d, qwenwork=%d, glm=%d, monkeycode=%d, raccoon=%d, loomy=%d, cline=%d, comate=%d, lingxi=%d, modelscope=%d, modelscopeai=%d, officeace=%d, oczen=%d(匿名), kilo=%d(匿名), minimax=%d, lobsterai=%d, zcode=%d, gemini=%d, codearts=%d, deepai=%d, teleagent=%d, doubao=%d, chatgpt=%d from %s",
+		len(wbAuths), cfg.Region, len(trAuths), len(qdAuths), len(qcnAuths), len(qcmAuths), len(wbaAuths), len(qwAuths), len(glmAuths), len(mcAuths), len(rcAuths), len(lmAuths), len(clAuths), len(cmAuths), len(lxAuths), len(msAuths), len(msaiAuths), len(oaAuths), len(ocAuths), len(kiAuths), len(mimAuths), len(lobAuths), len(zcdAuths), len(gemAuths), len(caAuths), len(daiAuths), len(taAuths), len(dbAuths), len(cgAuths), cfg.AuthDir)
 
 	wbPool := pool.New(filepath.Join(stateDir, "state-workbuddy.json"))
 	for _, a := range wbAuths {
@@ -427,6 +434,11 @@ func main() {
 		deepai.EnsureMachine(a)
 		daiPool.Add(a)
 	}
+	// TeleAgent：真多账号池（一枚 X-Token = 一个官方账号），不置 SingleAccount。
+	taPool := pool.New(filepath.Join(stateDir, "state-teleagent.json"))
+	for _, a := range taAuths {
+		taPool.Add(a)
+	}
 
 	wbUp := upstream.New()
 	wbUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
@@ -534,6 +546,8 @@ func main() {
 	// DeepAI Code：OpenAI chat 兼容 + 自有车道/机器指纹头；长思考常见 ⇒ 非流式 client 留
 	// 总超时兜底，StreamHTTP 不设 Timeout（R35），两者共用 Transport（New 内部已共用）。
 	daiUp := deepai.NewWithTimeout(time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second)
+	// TeleAgent：等响应头下限 180s、流式无总超时（NewWithTimeout 内部按 R110/R118 处理）。
+	taUp := teleagent.NewWithTimeout(time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second)
 	glmUp := glm.New()
 	// ⚠️ 只改 HTTP（非流式）的 Timeout。
 	// **不要**给 glmUp.StreamHTTP 设 Timeout —— 流式请求一旦有整体超时，
@@ -588,7 +602,8 @@ func main() {
 		provider.CodeArts.String():     {caUp.HTTP, caUp.StreamHTTP},
 		provider.DeepAI.String():       {daiUp.HTTP, daiUp.StreamHTTP},
 		provider.GLM.String():          {glmUp.HTTP, glmUp.StreamHTTP},
-		provider.ChatGPT.String():      {cgUp.HTTP, cgUp.StreamHTTP}})
+		provider.ChatGPT.String():      {cgUp.HTTP, cgUp.StreamHTTP},
+		provider.TeleAgent.String():    {taUp.HTTP, taUp.StreamHTTP}})
 	checkinMinutes, err := config.ParseClockTimes(cfg.Schedule.CheckinTimes)
 	if err != nil {
 		fatal("解析签到时间失败：%v", err)
@@ -741,6 +756,10 @@ func main() {
 	// 也**不进** FollowGlobalCheckin（用户改签到时刻不该给这条渠道长出签到任务）。
 	daiSch := scheduler.New(scheduler.Config{Pool: daiPool, Upstream: daiUp, Name: "deepai",
 		CheckinMinutes: []int{}, KeepaliveHours: []int{}, Ledger: lg})
+	// TeleAgent：有每日登录积分（GET checkTask，幂等）；保活按官方节奏每 6 小时
+	// （02/08/14/20）调一次 /cowork/auth/token-refresh，及时轮换并落盘。
+	taSch := scheduler.New(scheduler.Config{Pool: taPool, Upstream: taUp, Name: "teleagent",
+		FollowGlobalCheckin: true, CheckinMinutes: checkinMinutes, KeepaliveHours: []int{2, 8, 14, 20}, Ledger: lg})
 	// 智谱清言：签到与对话联动（当日需先对话才能领打卡进度），故保活与签到
 	// 合成一个流程（glm.Client.Keepalive 先发最小对话再签到）。
 	// 用 DailyCheckin 通道驱动：CheckinMinutes 用全局签到时间，
@@ -804,6 +823,9 @@ func main() {
 		// DeepAI Code：真多账号渠道 ⇒ 不置 SingleAccount（错误分类 + 池内轮换都适用）。
 		// 静态兜底 = 编译期快照 27 条（上游 28 个里剔除只认 /responses 的 gpt-6-astra）。
 		provider.DeepAI: {Kind: provider.DeepAI, Pool: daiPool, Upstream: daiUp, StaticModels: deepai.StaticModels()},
+		// TeleAgent：对话面 OpenAI 兼容；StaticModels 是离线兜底，动态目录来自
+		// /api/v1/model-options（FetchModels / FetchModelPricing 共用一次出站）。
+		provider.TeleAgent: {Kind: provider.TeleAgent, Pool: taPool, Upstream: taUp, StaticModels: teleagent.StaticModels()},
 		// ModelScope 两区：真多 token 池 ⇒ 不置 SingleAccount（错误分类 + 池内轮换都适用）。
 		// StaticModels 只是最小静态集（票 02 补「静态表 ∪ 上游 /v1/models」）。
 		provider.ModelScope:   {Kind: provider.ModelScope, Pool: msPool, Upstream: msUp, StaticModels: modelscope.StaticModels()},
@@ -836,6 +858,7 @@ func main() {
 		provider.Gemini:       {Kind: provider.Gemini, Pool: gemPool, Upstream: gemUp, Scheduler: gemSch},
 		provider.CodeArts:     {Kind: provider.CodeArts, Pool: caPool, Upstream: caUp, Scheduler: caSch},
 		provider.DeepAI:       {Kind: provider.DeepAI, Pool: daiPool, Upstream: daiUp, Scheduler: daiSch},
+		provider.TeleAgent:    {Kind: provider.TeleAgent, Pool: taPool, Upstream: taUp, Scheduler: taSch},
 		provider.ModelScope:   {Kind: provider.ModelScope, Pool: msPool, Upstream: msUp, Scheduler: msSch},
 		provider.ModelScopeAI: {Kind: provider.ModelScopeAI, Pool: msaiPool, Upstream: msaiUp, Scheduler: msaiSch},
 	}
@@ -872,6 +895,9 @@ func main() {
 	// 结果必须写日志——面板的「签到成功/失败」标签与 stats 的签到收入都读日志。
 	rcSch.SetCheckinObserver(func(r scheduler.CheckinResult) { appInst.NotifyCheckin("raccoon", r) })
 	rcSch.SetRefreshObserver(func(uid string, ok bool, msg string) { appInst.NotifyRefresh("raccoon", uid, ok, msg) })
+	taSch.SetCheckinObserver(func(r scheduler.CheckinResult) { appInst.NotifyCheckin("teleagent", r) })
+	// 保活/请求路径都会自动 refresh；观察器把成功与失败写进日志与面板刷新事件。
+	taSch.SetRefreshObserver(func(uid string, ok bool, msg string) { appInst.NotifyRefresh("teleagent", uid, ok, msg) })
 	dbSch.SetCheckinObserver(func(r scheduler.CheckinResult) { appInst.NotifyCheckin("doubao", r) })
 	dbSch.SetRefreshObserver(func(uid string, ok bool, msg string) { appInst.NotifyRefresh("doubao", uid, ok, msg) })
 	oaSch.SetCheckinObserver(func(r scheduler.CheckinResult) { appInst.NotifyCheckin("officeace", r) })
@@ -1022,6 +1048,8 @@ func main() {
 	// DeepAI 的 Run 同样不可漏（R34）：本渠道当前无定时任务（签到是 /theos 的副作用），
 	// Run 只会阻塞等 ctx/配置变更；但漏了它，将来给它加任务就会静默不跑。
 	go daiSch.Run(sctx)
+	// TeleAgent 的 Run 不可漏（R34）：本渠道有每日登录积分领取任务。
+	go taSch.Run(sctx)
 	go lxSch.Run(sctx)
 	// OfficeAce 的 Run 不可漏（R34）：本渠道有签到与保活。
 	go oaSch.Run(sctx)
@@ -1082,6 +1110,9 @@ func main() {
 		// DeepAI 的余额（Theos）在 /deepai_code/theos：不纳入就永远显示 0；而且这条
 		// 探测本身**就是签到**（回传上一轮 nonce），刷新周期停了签到也就停了。
 		provider.DeepAI,
+		// TeleAgent 的积分明细在 /user/portal/points/detail：不纳入就只在签到时刷一次，
+		// 对话消耗后面板数字最长滞后一个签到周期。
+		provider.TeleAgent,
 	}, app.CreditRefreshInterval)
 
 	// 启动即刷新「模型列表 + 费率」，之后每 30 分钟。

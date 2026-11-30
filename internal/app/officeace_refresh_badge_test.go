@@ -158,6 +158,9 @@ func TestReloginChannelSetMatchesBackend(t *testing.T) {
 		// ChatGPT Web（票 05）：粘贴型渠道（Cookie 族 + Authorization，两段缺一不可），
 		// ⟳ 由 app.js 的 startLogin 分派到 promptLogin → openChatGPTPasteDialog（同一个粘贴层）。
 		"chatgpt": true,
+		// TeleAgent：粘贴官方桌面端 X-Token，⟳ 由 startLogin 分派到 promptLogin →
+		// openTeleAgentDialog（同一个粘贴层），不经过 StartLoginFor。
+		"teleagent": true,
 	}
 	for _, ch := range channels {
 		k := provider.Kind(ch)

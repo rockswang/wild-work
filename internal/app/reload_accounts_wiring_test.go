@@ -135,6 +135,8 @@ func identOf(k provider.Kind) string {
 		return "ModelScopeAI"
 	case "chatgpt":
 		return "ChatGPT"
+	case "teleagent":
+		return "TeleAgent"
 	}
 	return ""
 }

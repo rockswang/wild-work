@@ -999,6 +999,10 @@ func init() {
 		noFlowReason: "ChatGPT 无浏览器登录流程：凭据需从浏览器登录后粘贴（「＋ ChatGPT Web」入口，导入见后续），" +
 			"本工具不代登录；本渠道必须配置代理才能连通上游",
 	}
+	// TeleAgent：凭据是官方桌面端的 X-Token（签名协议见 internal/teleagent），没有浏览器登录。
+	loginFlows[provider.TeleAgent] = &loginFlow{
+		noFlowReason: "TeleAgent 无浏览器登录流程：凭据需从官方桌面端复制 X-Token 后粘贴（「＋ TeleAgent」入口），本工具不代登录",
+	}
 
 	// 自检：每条记录必须恰好表达一种「发起方式」，防止将来加渠道时漏填。
 	for k, f := range loginFlows {
@@ -3177,6 +3181,16 @@ func (a *App) reloadAccounts() {
 			rt.Pool.SyncToDir(auths)
 		}
 	}
+	// TeleAgent：凭据落在 auths/teleagent-*.json（面板粘贴 X-Token 写入）。
+	// 缺本分支就是「导入说成功、面板就是没有账号」（doubao/chatgpt 同款事故）。
+	if rt := a.runtime(provider.TeleAgent); rt != nil && rt.Pool != nil {
+		auths, err := auth.LoadTeleAgentDir(a.cfg.AuthDir)
+		if err != nil {
+			log.Printf("reload teleagent accounts: %v", err)
+		} else {
+			rt.Pool.SyncToDir(auths)
+		}
+	}
 }
 
 // CheckinAccount 单个账号立即签到。
@@ -3268,7 +3282,9 @@ func (a *App) refreshIfSessionDead(rt *Runtime, au *auth.Auth, err error) bool {
 	if !errors.As(err, &ue) || ue.Kind != provider.ErrSessionDead {
 		return false
 	}
-	if au.RefreshToken == "" {
+	// 有些渠道（如 TeleAgent）没有独立 refresh token，轮换凭据就是 access token
+	// 本身；ModelScope 这类 ms- token 没有续期端点，必须继续跳过。
+	if !provider.CanRefreshToken(au, rt.Upstream) {
 		return false
 	}
 	log.Printf("session dead, refreshing platform=%s uid=%s", rt.Kind, au.UID)
@@ -5089,6 +5105,21 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warning": warn})
+	})
+	mux.HandleFunc("POST /api/login/teleagent_token", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Token string `json:"token"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		uid, err := a.SubmitTeleAgentToken(req.Token)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid})
 	})
 	// 从本机官方桌面端凭据导入（读出明文 {apiKey, username, isPro} → 与粘贴 Key 同一条通道）。
 	mux.HandleFunc("POST /api/login/deepai_import", func(w http.ResponseWriter, r *http.Request) {
