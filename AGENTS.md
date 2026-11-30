@@ -46,7 +46,7 @@
 
 ---
 
-## 1. 决议项索引（R1–R172）
+## 1. 决议项索引（R1–R173）
 
 **全文（含证据链、反例、已知限制）见 [`docs/决议项.md`](docs/决议项.md)** —— 改动相关代码前必读对应条目。
 
@@ -206,3 +206,4 @@
 
 | R171 | **chatgpt `resolveProxy` 必须尊重 `NO_PROXY`：显式解析代理丢失了 `ProxyFromEnvironment` 自带的排除语义，代理环境下 127.0.0.1/localhost 的本地请求/测试全被劫持到代理**（2026-11-21，PR #234，外部贡献）：修法用 `x/net/http/httpproxy` 的 `ProxyFunc` 复刻匹配语义（含后缀通配与 CIDR），`Config.HTTPProxy/HTTPSProxy` 都填选中的 raw 保持「https 基址优先 HTTPS_PROXY / http 优先 HTTP_PROXY 互为兜底」原语义；`t.Setenv` 清空代理变量保测试自洽。详见 [`docs/决议项.md`](docs/决议项.md) R171 |
 | R172 | **ZCode 跟进上游 4.0.0 版本锁：`X-ZCode-App-Version` 必须与 `system` 前两块文本同版（两维都旧 ⇒ 200 空流软拒，头新于正文 ⇒ 405/3012）；# Environment / poweredBy / desktopContext 移入首条 user 轮 meta_user；缓存断点预算恰为 4**（2026-11-28，合入 PR #237）：`identity_text.go` 换 4.0.0 文本（cliPrefix 35 / stable 单段 1229 / 合计 1264）、system 第 3 块 = 官方动态段 + 调用方 system（仍**恰好 3 块**，R125 不变）、三块全打 `cache_control`、`AppVersionFallback` → 4.0.0；合入后另修两处：**删掉 tool 上的缓存断点**（system 3 + 末消息 1 = 4，5 个会越 Anthropic 上限且与官方 dress 不符，参考实现反而主动清除客户端断点）、注释与死字段（`envInfo.Cwd/Provider/Model`）清理。核验：11 个提示词常量与 `zcode2api app/zcode_system.json`（4.0.0）**逐字一致**（离线比对，未打上游）；变异验证「加回 tool 断点 ⇒ 两条断言红」。详见 [`docs/决议项.md`](docs/决议项.md) R172 |
+| R173 | **codearts 目录归一化与上游注册 id 分叉：日期后缀模型出站必须回写原样 id**（2026-11-30）：目录展示按 §2.5(b) 去 `-NNNN` 后缀，但上游把 DeepSeek v4.1 flash 注册 id 换成 `deepseek-v4.1-flash-1017`，裸名请求上游不认（owner 实测反馈）；修法 `catalogCache.realIDs`（归一化→原样，动态目录自动生成）+ `staticRealIDs` 静态兜底 + `UpstreamModel()` 出站解析 + `buildChatBody` 回写 model。回归 `TestUpstreamModelRewrite`/`TestChatBodyWritesResolvedModel`。详见 [`docs/决议项.md`](docs/决议项.md) R173 |

@@ -86,6 +86,9 @@ func buildChatBody(body []byte, model string, sessionID string) ([]byte, error) 
 	if obj == nil {
 		return nil, errors.New("请求体为空 JSON")
 	}
+	// model 由调用方解析后传入（R173：可能是归一化 id 对应的上游原样 id），
+	// 这里显式回写，保证出站 id 与上游注册一致。
+	obj["model"] = model
 
 	obj["stream"] = true
 	if _, has := obj["prompt_cache_key"]; !has && strings.TrimSpace(sessionID) != "" {
