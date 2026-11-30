@@ -875,7 +875,7 @@ const isImportLocal = (ch) => IMPORT_LOCAL_CHANNELS.has(ch);
 // （见 internal/login_loomy）。故文案需按渠道区分，不能套用小浣熊那段。
 // WPS 灵犀同走 CDP 捕获（internal/login_lingxi）：主按钮浏览器自动登录，
 // 等价入口「粘贴 wps_sid」保留在 promptLogin 的 lingxi 分支（弹 lingxiOverlay）。
-const WEB_LOGIN_CHANNELS = new Set(["raccoon", "loomy", "lingxi"]);
+const WEB_LOGIN_CHANNELS = new Set(["raccoon", "loomy", "lingxi", "teleagent"]);
 const hasWebLogin = (ch) => WEB_LOGIN_CHANNELS.has(ch);
 // 粘贴凭据型渠道：没有浏览器登录编排，凭据由用户从官方站点自行创建后粘贴进来。
 // Cline：app.cline.bot → 注册账号 → Account / API Keys 建 sk_ Key（见 internal/cline）。
@@ -2161,13 +2161,6 @@ function promptLogin(channel) {
     return;
   }
 
-  // TeleAgent：唯一入口是粘贴官方桌面端的 X-Token（桌面端用 Keychain 加密存放，
-  // 本工具不碰系统钥匙串）。token 与桌面端共用，重登/重贴即可恢复。
-  if (channel === "teleagent") {
-    openTeleAgentDialog();
-    return;
-  }
-
   // OfficeAce（华为云果办）：主按钮走自助 OAuth（打开华为云授权页），
   // 次按钮回退到「从本机 OfficeAce 客户端导入」。
   if (channel === "officeace") {
@@ -2193,6 +2186,27 @@ function promptLogin(channel) {
   if (hasWebLogin(channel)) {
     pendingAction = "login";
     $("lcTitle").textContent = "添加 " + name + " 账号";
+    if (channel === "teleagent") {
+      // TeleAgent：CDP 捕获官方网页登录后的 operationToken（internal/login_teleagent）。
+      // 桌面端 X-Token 粘贴保留为兜底：桌面 token 用系统钥匙串加密，本工具不读取。
+      $("lcMsg").innerHTML = `点击「浏览器登录」会打开一个<b>独立的浏览器窗口</b>并前往 TeleAgent 官方登录页，`
+        + `请在其中正常登录（扫码 / 手机号均可）。登录成功后本工具会自动捕获凭据并添加账号，`
+        + `之后由本工具自动续期，不需要再填客户端 token。`
+        + `<div class="glm-warn" style="margin-top:10px">`
+        + `<div class="glm-warn-title">⚠️ 与官方桌面端互踢</div>`
+        + `本工具会自动刷新 token；官方桌面端若同时使用会被顶下线。`
+        + `想复用桌面端凭据时，可点下方「粘贴桌面端 X-Token」；桌面端 token 用系统钥匙串加密，本工具不读取。`
+        + `</div>`;
+      $("btnLoginConfirm").textContent = "浏览器登录";
+      altBtn.textContent = "粘贴桌面端 X-Token";
+      altBtn.classList.remove("hidden");
+      altBtn.onclick = () => {
+        $("loginConfirmOverlay").classList.add("hidden");
+        openTeleAgentDialog();
+      };
+      $("loginConfirmOverlay").classList.remove("hidden");
+      return;
+    }
     if (channel === "loomy") {
       // Loomy 的机制与小浣熊不同：不拉浏览器、不捕获凭据，而是由本工具起一个本机登录引导页，
       // 用户在页面里填手机号 + 短信验证码（见 internal/login_loomy）。
@@ -2347,8 +2361,6 @@ async function startLogin(channel, accountLabel, proxy) {
   // 否则 ⟳ 会打 /api/login/start 并报 unknown login provider（死按钮）。
   if (isModelScopeCh(channel)) return promptLogin(channel);
   if (channel === "chatgpt") return promptLogin(channel);
-  // TeleAgent 同理：⟳ 直接弹 X-Token 粘贴层，不走 /api/login/start。
-  if (channel === "teleagent") return promptLogin(channel);
   // 渠道分派：OfficeAce 是**两步**流程（华为云授权码 + 云端轮询捕获），专属入口是
   // startOfficeAceWebLogin（→ POST /api/login/officeace_auto）。它与下面
   // `POST /api/login/start` 的形态不同——后者一次调用就返回 auth_url，且后端
@@ -2366,7 +2378,7 @@ async function startLogin(channel, accountLabel, proxy) {
     // 三种情形（顺序即优先级）：
     //  ① 后端已用**无痕窗口**拉起（CodeArts）—— 绝不能 window.open：那会在日常浏览器里再开一个
     //     带登录态的标签页，用户又会被授权成老账号，无痕那一步就白做了；
-    //  ② 网页版登录渠道（glm / 小浣熊）—— 后端用独立 profile + CDP 拉起，同理不能 open
+    //  ② 网页版登录渠道（glm / 小浣熊 / TeleAgent）—— 后端用独立 profile + CDP 拉起，同理不能 open
     //     （那个标签页没有调试端口，捕获不到）；
     //  ③ 其余渠道 —— 由前端 window.open 打开（它们不需要隔离登录态）。
     if (r.backend_opened) {
@@ -2859,7 +2871,7 @@ function cancelComateLogin() {
   $("comateOverlay").classList.add("hidden");
 }
 
-// openTeleAgentDialog 打开 TeleAgent 的 X-Token 粘贴层。
+// openTeleAgentDialog 打开 TeleAgent 的 X-Token 粘贴层（浏览器登录的兜底入口）。
 function openTeleAgentDialog() {
   $("teleAgentTokenInput").value = "";
   $("teleAgentErr").textContent = "";
@@ -2867,7 +2879,7 @@ function openTeleAgentDialog() {
   setTimeout(() => $("teleAgentTokenInput").focus(), 30);
 }
 
-// submitTeleAgentToken 提交官方桌面端的 X-Token。
+// submitTeleAgentToken 提交官方桌面端的 X-Token（浏览器登录的兜底入口）。
 // 后端先解 JWT 取身份、再调一次只读用户中心探针（零积分消耗），通过后才落盘。
 // token 与官方桌面端共用：导入前请关闭桌面端，否则它启动/每 6 小时的自动刷新
 // 会轮换 token 并把本工具这份顶成失效。

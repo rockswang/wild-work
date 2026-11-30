@@ -47,6 +47,7 @@ import (
 	loginqodercom "wild-work/internal/login_qodercom"
 	loginqwenwork "wild-work/internal/login_qwenwork"
 	loginraccoon "wild-work/internal/login_raccoon"
+	loginteleagent "wild-work/internal/login_teleagent"
 	logintrae "wild-work/internal/login_trae"
 	"wild-work/internal/login_wbai"
 	loginzcode "wild-work/internal/login_zcode"
@@ -999,9 +1000,15 @@ func init() {
 		noFlowReason: "ChatGPT 无浏览器登录流程：凭据需从浏览器登录后粘贴（「＋ ChatGPT Web」入口，导入见后续），" +
 			"本工具不代登录；本渠道必须配置代理才能连通上游",
 	}
-	// TeleAgent：凭据是官方桌面端的 X-Token（签名协议见 internal/teleagent），没有浏览器登录。
+	// TeleAgent：主入口是官方网页登录（CDP 捕获 operationToken），粘贴桌面端
+	// X-Token 保留为无桌面/浏览器异常时的兜底（见 internal/login_teleagent）。
+	// 签名协议见 internal/teleagent；登录包只捕获 token，身份校验与落盘在 App 层。
 	loginFlows[provider.TeleAgent] = &loginFlow{
-		noFlowReason: "TeleAgent 无浏览器登录流程：凭据需从官方桌面端复制 X-Token 后粘贴（「＋ TeleAgent」入口），本工具不代登录",
+		Start:    loginteleagent.Start,
+		Poll:     wrapPoll(loginteleagent.Poll, loginteleagent.ErrPending, func(a *App, r loginteleagent.Result) error { return a.completeTeleAgentLogin(r) }),
+		Shutdown: loginteleagent.Shutdown,
+		// 网页登录允许用户慢慢完成（10m），比通用 5m 长；App 轮询上限必须同步。
+		pollTimeout: loginteleagent.PollTimeout,
 	}
 
 	// 自检：每条记录必须恰好表达一种「发起方式」，防止将来加渠道时漏填。
@@ -3181,7 +3188,7 @@ func (a *App) reloadAccounts() {
 			rt.Pool.SyncToDir(auths)
 		}
 	}
-	// TeleAgent：凭据落在 auths/teleagent-*.json（面板粘贴 X-Token 写入）。
+	// TeleAgent：凭据落在 auths/teleagent-*.json（浏览器登录捕获 / 粘贴 X-Token 写入）。
 	// 缺本分支就是「导入说成功、面板就是没有账号」（doubao/chatgpt 同款事故）。
 	if rt := a.runtime(provider.TeleAgent); rt != nil && rt.Pool != nil {
 		auths, err := auth.LoadTeleAgentDir(a.cfg.AuthDir)

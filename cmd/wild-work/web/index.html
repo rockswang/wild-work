@@ -79,7 +79,7 @@
           <button class="btn primary alt officeace" id="btnAddOfficeAce" title="华为云果办：从本机 OfficeAce 客户端导入或自助 OAuth 登录">＋ OfficeAce</button>
           <button class="btn primary alt qodercn" id="btnAddQoderCN">＋ QoderCN</button>
           <button class="btn primary alt qodercom" id="btnAddQoderCOM">＋ QoderCOM</button>
-          <button class="btn primary alt teleagent" id="btnAddTeleAgent" title="TeleAgent（中国电信 TeleAI 超级 Cowork）：粘贴官方桌面端 X-Token；由本工具自动续期，与官方桌面端同时运行会互踢">＋ TeleAgent</button>
+          <button class="btn primary alt teleagent" id="btnAddTeleAgent" title="TeleAgent（中国电信 TeleAI 超级 Cowork）：浏览器登录自动捕获凭据；也可粘贴官方桌面端 X-Token，由本工具自动续期">＋ TeleAgent</button>
           <button class="btn primary alt trae" id="btnAddTrae">＋ TraeWork</button>
           <button class="btn primary alt comate" id="btnAddComate" title="WPS Comate 渠道：粘贴浏览器 Cookie 里的 wps_sid，须为多个独立 WPS 账号各自的 sid">＋ WPS Comate</button>
           <button class="btn primary alt lingxi" id="btnAddLingxi" title="WPS 灵犀渠道：粘贴 lingxi.kdocs.cn 的 wps_sid Cookie，须灵犀侧已开通（有智点余额），须为多个独立 WPS 账号各自的 sid">＋ WPS 灵犀</button>
@@ -301,11 +301,15 @@
   </div>
 </div>
 
-<!-- TeleAgent：粘贴官方桌面端 X-Token（由本工具自动续期；签名协议见 internal/teleagent） -->
+<!-- TeleAgent：粘贴官方桌面端 X-Token（浏览器登录的兜底入口；签名协议见 internal/teleagent） -->
 <div class="overlay hidden" id="teleAgentOverlay">
   <div class="modal modal-wide">
-    <div class="modal-title">添加 TeleAgent 账号</div>
+    <div class="modal-title">粘贴桌面端 X-Token（TeleAgent 兜底登录）</div>
     <div class="modal-body settings-body">
+      <div class="hint" style="margin-bottom:10px">
+        优先使用「＋ TeleAgent → 浏览器登录」：本工具会拉起独立浏览器并自动捕获凭据。
+        本弹层用于无法拉起浏览器、或想直接复用官方桌面端凭据的场景。
+      </div>
       <div class="cfg-section">
         <div class="cfg-heading">获取 X-Token</div>
         <ol class="glm-steps">
@@ -322,7 +326,7 @@
         <ol>
           <li>本工具<b>会自动刷新</b> token（每 6 小时一轮，临近过期时请求路径也会先刷），刷新后立即落盘。</li>
           <li>上游 refresh 会立即轮换凭据：官方桌面端若同时使用会被顶下线；只在本工具里用即可，客户端不用管。</li>
-          <li>若自动刷新失败（例如桌面端抢先轮换），卡片上会出现 ⟳，重新粘贴一枚新 token 即可恢复。</li>
+          <li>若自动刷新失败（例如桌面端抢先轮换），卡片上会出现 ⟳，重新走「浏览器登录」或粘贴一枚新 token 即可恢复。</li>
           <li>积分按 TeleAgent 账号计：同一账号重复粘贴不会扩额度。</li>
         </ol>
       </div>

@@ -1911,6 +1911,26 @@ for (const [label, re] of uniq) {
   }
 }
 
+// ---- TeleAgent 浏览器登录（2026-11-30）----
+// 渠道从「只粘贴桌面端 X-Token」升级为「浏览器登录为主、粘贴为兜底」。
+// 这三处漏改不会报错：登录集合漏了会走粘贴层，startLogin 提前 return 会绕过 /api/login/start，
+// 兜底入口丢了则无浏览器环境完全不可用。
+{
+  const need = [
+    ["teleagent 在网页版登录集合里（否则 ⟳ 仍弹粘贴层）",
+      /WEB_LOGIN_CHANNELS = new Set\(\[[^\]]*"teleagent"/.test(raw)],
+    ["teleagent 不再在 startLogin 里提前 return promptLogin（否则不走浏览器登录）",
+      !/channel === "teleagent"\) return promptLogin/.test(raw)],
+    ["teleagent 登录分支主按钮是浏览器登录",
+      /channel === "teleagent"[\s\S]{0,1200}?textContent = "浏览器登录"/.test(raw)],
+    ["teleagent 保留粘贴桌面端 X-Token 兜底",
+      /altBtn\.textContent = "粘贴桌面端 X-Token"/.test(raw)],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
 // ---- fmtTokens 只能有一个定义 + Token 额度必须用可读单位（2026-10-17 冒烟发现）----
 // 背景：Token 计数面板新增了一个「万/亿」版 fmtTokens，与上游原有的「k/M」版**同名**，
 // 且后者在文件更靠后 ⇒ 静默覆盖。后果：Token 卡片把 94539300 显示成 `94539k`

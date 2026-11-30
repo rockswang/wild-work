@@ -9,19 +9,35 @@ import (
 	"time"
 
 	"wild-work/internal/auth"
+	loginteleagent "wild-work/internal/login_teleagent"
 	"wild-work/internal/provider"
 	"wild-work/internal/teleagent"
 )
 
-// SubmitTeleAgentToken 提交用户从官方桌面端复制的 X-Token：解 JWT 取身份 →
-// 调一次零成本用户中心探针 → 落盘 → 重载账号池。
+// SubmitTeleAgentToken 提交用户从官方桌面端复制的 X-Token（浏览器登录的兜底入口）。
+func (a *App) SubmitTeleAgentToken(token string) (string, error) {
+	return a.saveTeleAgentToken(token, "粘贴 X-Token")
+}
+
+// completeTeleAgentLogin 浏览器登录捕获到 operationToken 后落成账号。
 //
-// 为什么只能粘贴：token 在桌面端以 Electron safeStorage（AES-CBC + Keychain 主密钥）
-// 加密存放，解密需要用户在 Keychain 弹窗上点「允许」；本工具不碰系统钥匙串。
+// 登录包只负责从 Cookie 捕获 token；身份解析、过期判断与 userCenter 校验
+// 统一走 saveTeleAgentToken，和粘贴路径共用同一套落盘纪律。
+func (a *App) completeTeleAgentLogin(r loginteleagent.Result) error {
+	if strings.TrimSpace(r.Token) == "" {
+		return fmt.Errorf("浏览器登录未捕获到 token")
+	}
+	_, err := a.saveTeleAgentToken(r.Token, "浏览器登录")
+	return err
+}
+
+// saveTeleAgentToken 解析 JWT 取身份 → 调一次零成本用户中心探针 → 落盘 → 重载账号池。
+//
+// source 只用于日志区分入口（浏览器登录 / 粘贴 X-Token），不改变凭据形态。
 //
 // 落盘前把 install_id/device_id 写进 auth.extra：签名覆盖 installId，必须跨重启稳定；
 // deviceId 与官方客户端不一致会触发风控 40105，故只抄本机 device-meta.json，读不到就不发。
-func (a *App) SubmitTeleAgentToken(token string) (string, error) {
+func (a *App) saveTeleAgentToken(token, source string) (string, error) {
 	tok := strings.TrimSpace(token)
 	if tok == "" {
 		return "", fmt.Errorf("token 不能为空")
@@ -31,7 +47,7 @@ func (a *App) SubmitTeleAgentToken(token string) (string, error) {
 		return "", fmt.Errorf("token 格式不正确：%w", err)
 	}
 	if !id.ExpiresAt.IsZero() && !id.ExpiresAt.After(time.Now()) {
-		return "", fmt.Errorf("token 已于 %s 过期，请在官方客户端重新登录后复制新 token",
+		return "", fmt.Errorf("token 已于 %s 过期，请重新登录或复制新 token",
 			id.ExpiresAt.Format("2006-01-02 15:04:05"))
 	}
 
@@ -88,7 +104,7 @@ func (a *App) SubmitTeleAgentToken(token string) (string, error) {
 	if err := ca.SaveAtomic(); err != nil {
 		return "", fmt.Errorf("保存 TeleAgent 凭据失败：%w", err)
 	}
-	log.Printf("teleagent 账号已添加（粘贴 X-Token）uid=%s name=%s", id.UID, name)
+	log.Printf("teleagent 账号已添加（%s）uid=%s name=%s", source, id.UID, name)
 	a.reloadAccounts()
 	a.afterAccountAdded(provider.TeleAgent)
 	return id.UID, nil

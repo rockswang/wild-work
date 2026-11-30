@@ -58,7 +58,7 @@
 | ModelScope（魔搭） | `modelscope/*` | 粘贴 Access Token | 魔搭社区国内站（`ms-` 令牌）：**生图走异步任务协议**（submit → 请求内轮询，对客户端仍是同步 OpenAI 形状）；额度是**魔粒**（余额 + 逐笔流水、逐笔到期 FIFO，每日领取幂等）；令牌与**国际站不通用** |
 | ModelScopeAI | `modelscopeai/*` | 粘贴 Access Token | 魔搭国际站：与国内站**独立池**、令牌不通用、互不兜底 |
 | ChatGPT Web | `chatgpt/*` | 粘贴网页 session Cookie／从 ww3 客户端导入 | 网页逆向通道（`chatgpt.com`）：浏览器 TLS 指纹 + sentinel 对抗算法，**必须配代理**；纯文本 + 生图，**无工具调用**、每轮只发最后一条 user（多轮靠前缀指纹链续接）；无额度端点 ⇒ 积分「不适用」；与官方 OpenAI API 无关 |
-| TeleAgent | `teleagent/*` | 粘贴官方桌面端 X-Token | 中国电信 TeleAI 超级 Cowork（`agent.teleai.com.cn`）：对话要求 X-SuperAgent v1 HMAC 签名；token 与官方桌面端共用，本工具**每 6 小时自动 refresh 并落盘**，官方桌面端同时运行会被轮换顶下线（owner 决议：客户端不管）；本地模型白名单（chat-pro/chat-flagship/chat-flash ∪ 动态目录），积分明细与每日登录签到均为真实口径 |
+| TeleAgent | `teleagent/*` | 浏览器登录自动捕获（也可粘贴桌面端 X-Token） | 中国电信 TeleAI 超级 Cowork（`agent.teleai.com.cn`）：CDP 拉起官方网页登录并捕获 `operationToken`，无需复制客户端 token；对话要求 X-SuperAgent v1 HMAC 签名；token 与官方桌面端共用，本工具**每 6 小时自动 refresh 并落盘**，官方桌面端同时运行会被轮换顶下线（owner 决议：客户端不管）；本地模型白名单（chat-pro/chat-flagship/chat-flash ∪ 动态目录），积分明细与每日登录签到均为真实口径 |
 | 旧 Qoder | `qoder/*` | — | 路由保留，已从界面下线 |
 
 ## 项目渊源
