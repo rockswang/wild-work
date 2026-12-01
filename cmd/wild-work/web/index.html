@@ -777,6 +777,10 @@
           <label class="switch"><input type="checkbox" id="chkLoopGuard"><span class="slider"></span></label>
         </div>
         <div class="row row-switch">
+          <label class="lbl wide" title="客户端历史里「assistant 声明了 tool_calls 但没有对应 tool 结果」（上游断流残留）会让上游整体拒收（workbuddy 11148），整个会话报废且换模型无效。开启后网关在转发前补合成结果、删除孤儿结果、重排被隔断的结果——断流最多损失一步（重试即续）。配对完整时零改动。">悬空工具调用修补<span class="help-mark" onclick="event.preventDefault()">?<span class="help-pop">客户端历史里「assistant 声明了 <code>tool_calls</code> 但没有对应 <code>tool</code> 结果」（上游断流残留）会让上游<b>整体拒收</b>（workbuddy <code>11148 tool_call_sequence_broken</code>），整个会话报废、<b>换模型也无效</b>（坏的是历史不是模型）。<br><br>开启后网关在转发前修补三种残缺：<br>· <b>悬空调用</b> → 补一条如实标注「上游中断，结果缺失」的合成结果<br>· <b>孤儿结果</b> → 删除（含重复结果、结果先于声明）<br>· <b>隔断/乱序</b> → 结果按声明顺序重排到紧跟 assistant 的位置<br><br>代价：断流最多损失一步（重试即续）；修补一旦触发会重排消息，上游 prompt cache 前缀失效一次。配对完整时零改动零开销。<br><br>不建议关闭：关闭后「坏一轮 = 废整个会话」。</span></span></label>
+          <label class="switch"><input type="checkbox" id="chkRepairToolPairing"><span class="slider"></span></label>
+        </div>
+        <div class="row row-switch">
           <label class="lbl wide" title="把每次请求的上下文构成摘要（消息条数、系统提示/工具定义体量、Top10 最大内容块及前 200 字）写入 data/ledger/body-trace-*.jsonl，用于排查「上下文为何膨胀、为何变慢」。按会话一个文件（单文件超 8MB 自动滚动分片），分片保留 7 天。含消息内容片段，用完请关闭">请求体摘要<span class="help-mark" onclick="event.preventDefault()">?<span class="help-pop">把每次请求的上下文构成摘要（消息条数、系统提示/工具定义体量、Top10 最大内容块及前 200 字）写入 <code>data/ledger/body-trace-*.jsonl</code>，用于排查「上下文为何膨胀、为何变慢」。按会话一个文件（单文件超 8MB 自动滚动分片），分片保留 7 天。含消息内容片段，用完请关闭。</span></span></label>
           <label class="switch"><input type="checkbox" id="chkBodyLog"><span class="slider"></span></label>
         </div>

@@ -520,6 +520,10 @@ func applyEnv(c *Config) {
 		// 环境变量覆盖："0"/"false"/"no" 关闭，其余开启。
 		c.Features.LoopGuard = !(v == "0" || strings.EqualFold(v, "false") || strings.EqualFold(v, "no"))
 	}
+	if v := os.Getenv("WILDWORK_REPAIR_TOOL_PAIRING"); v != "" {
+		// 同上口径（与 WILDWORK_LOOP_GUARD 一致，免得多一种写法）。
+		c.RepairToolPairing = !(v == "0" || strings.EqualFold(v, "false") || strings.EqualFold(v, "no"))
+	}
 }
 
 // migrateLegacyProxies 把旧「每渠道代理」段（proxies）迁移成全局备用通道（决议 R57）。

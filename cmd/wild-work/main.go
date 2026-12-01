@@ -922,6 +922,9 @@ func main() {
 	appInst.SetReasoningEffortsSyncer(func(efforts map[string]string) {
 		inner.SetReasoningEfforts(efforts)
 	})
+	// 面板保存「悬空 tool_call 修补」开关时热更新内层 handler（R173）：
+	// 修补发生在 server 转发前，开关不加锁就丢掉热更新、造成「面板显示已关但仍修补」。
+	appInst.SetRepairToolPairingSyncer(func(on bool) { inner.SetRepairToolPairing(on) })
 	// 面板保存自定义渠道时热更新内层 handler、app 运行时与兼容层路由表（R66）
 	appInst.SetCustomChannelsSyncer(func(customChannels []custom.ChannelConfig) {
 		newServerRts, newAppRts, newNames := buildCustomRuntimes(customChannels, stateDir, upstreamTimeout)

@@ -10,7 +10,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"wild-work/internal/loopguard"
 	"wild-work/internal/pool"
 	"wild-work/internal/provider"
+	"wild-work/internal/upstream"
 	// 别名 statsEngine：与运行统计引擎包名一致（本包无同名局部变量，别名仅为与 app 包对齐可读）
 	statsEngine "wild-work/internal/stats"
 )
@@ -124,6 +124,7 @@ type Config struct {
 	ReasoningEfforts map[string]string
 
 	// RepairToolPairing 转发前修补悬空 tool_call 配对（上游断流残留 → 上游整会话拒收 11148）。
+	// 这是初始值；面板保存后经 SetRepairToolPairing 热更新（不必重启）。
 	RepairToolPairing bool
 }
 
@@ -159,6 +160,24 @@ type Handler struct {
 
 	runtimesMu sync.RWMutex               // 保护 customRts 动态热更新（R66）
 	customRts  map[provider.Kind]*Runtime // 自定义渠道运行时
+
+	repairMu      sync.RWMutex // 保护 repairPairing（面板可运行时修改）
+	repairPairing bool         // 悬空 tool_call 修补开关（cfg.RepairToolPairing 初始，热更新经 SetRepairToolPairing）
+}
+
+// SetRepairToolPairing 热更新「悬空 tool_call 修补」开关（面板保存后由 app 层回调）。
+// 不重启即生效：下一个请求即按新值；开关只影响转发前的请求体修补，不涉及任何账号状态。
+func (h *Handler) SetRepairToolPairing(on bool) {
+	h.repairMu.Lock()
+	h.repairPairing = on
+	h.repairMu.Unlock()
+}
+
+// repairEnabled 读当前修补开关（持锁：面板保存与转发路径并发）。
+func (h *Handler) repairEnabled() bool {
+	h.repairMu.RLock()
+	defer h.repairMu.RUnlock()
+	return h.repairPairing
 }
 
 // SetCustomRuntimes 热更新自定义渠道运行时（面板保存后由 app 层回调）。
@@ -268,7 +287,7 @@ func NewHandler(cfg Config) *Handler {
 	if cfg.StickyMaxRequests <= 0 {
 		cfg.StickyMaxRequests = config.DefaultStickyMaxRequests
 	}
-	h := &Handler{cfg: cfg, mux: http.NewServeMux(), sticky: make(map[string]*stickyEntry), ledger: cfg.Ledger, stats: cfg.Stats, fallbacks: cfg.ModelFallbacks, efforts: cfg.ReasoningEfforts}
+	h := &Handler{cfg: cfg, mux: http.NewServeMux(), sticky: make(map[string]*stickyEntry), ledger: cfg.Ledger, stats: cfg.Stats, fallbacks: cfg.ModelFallbacks, efforts: cfg.ReasoningEfforts, repairPairing: cfg.RepairToolPairing}
 	h.aliases = config.AliasIndex(cfg.ModelFallbacks) // 别名索引与规则同源派生（R129）
 	h.mux.HandleFunc("POST /v1/chat/completions", h.withAuth(h.chatCompletions))
 	h.mux.HandleFunc("POST /v1/images/generations", h.withAuth(h.imagesGenerations))
@@ -805,18 +824,17 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if h.ledger != nil {
 		h.ledger.TraceBody(rt.Kind.String(), clientModel, body)
 	}
-	// body_log 开启时额外落盘最近一次完整请求体（诊断 11148 形态用，覆盖写，临时手段）。
-	if ledger.BodyTraceEnabled() {
-		_ = os.WriteFile("data/ledger/fullbody-last.json", body, 0o600)
-	}
-
-	// 悬空 tool_call 修补（repair_tool_pairing）：上游断流会在客户端历史里留下
-	// 「assistant 声明了 tool_calls 但没有对应 tool 结果」的残缺记录，此后每轮
-	// 请求都被上游整体拒收（workbuddy 11148），整个会话报废且换模型无效。
-	// 转发前修补：悬空调用补合成结果、孤儿结果删除；配对完整时零改动零开销。
-	if h.cfg.RepairToolPairing {
-		if fixed, nd, no, mv := repairToolPairing(body); nd > 0 || no > 0 || mv > 0 {
-			log.Printf("tool pairing repaired platform=%s model=%s dangling=%d orphan=%d moved=%d", rt.Kind, clientModel, nd, no, mv)
+	// 悬空 tool_call 修补（repair_tool_pairing，R173）：上游断流会在客户端历史里留下
+	// 「assistant 声明了 tool_calls 但没有对应 tool 结果」的残缺记录，此后每轮请求都被
+	// 上游整体拒收（workbuddy 11148），会话报废且换模型无效。
+	//
+	// 为什么在 server 层做（而不是只在渠道的 PrepareBody 里）：自定义渠道完全不走
+	// PrepareBody，走 upstream.PrepareBody 的渠道也只覆盖「id 非空」的形态——修在这
+	// 一层对所有渠道一致生效。判据只有一份实现（internal/upstream.RepairToolPairing）。
+	if h.repairEnabled() && upstream.QuickToolPairing(body) {
+		if fixed, changed, nd, no, mv := upstream.RepairToolPairing(body); changed {
+			log.Printf("tool pairing repaired platform=%s model=%s dangling=%d orphan=%d moved=%d",
+				rt.Kind, clientModel, nd, no, mv)
 			body = fixed
 		}
 	}
@@ -999,7 +1017,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Retry-After", retry)
 			}
 		}
-		transparentError(w, res.lastStatus, humanize11148(res.lastBody))
+		transparentError(w, res.lastStatus, res.lastBody)
 		return
 	}
 }
@@ -1143,7 +1161,7 @@ func (h *Handler) serveRotation(
 				// 误以为「工具把这个错误当成了请求级问题」，掩盖了真实原因（issue #117）。
 				log.Printf("upstream error platform=%s uid=%s status=%d kind=%s body=%s（单账号渠道无号可轮换，故原样透传、不冷却）",
 					rt.Kind, acct.UID, status, kind, truncateBody(respBody))
-				transparentError(w, status, humanize11148(respBody))
+				transparentError(w, status, respBody)
 				return
 			}
 			switch kind {
@@ -1455,7 +1473,6 @@ func (h *Handler) serveRotation(
 				// 非流式一次性写回：无分帧时序可依，故不产生窗口速率样本
 				// （前端显示「—」比显示一个端到端假速率更诚实）。
 				statRow.Tok = ct
-				statRow.InTok = pt
 			}
 			statRow.Credit = usageCredit(u)
 		}

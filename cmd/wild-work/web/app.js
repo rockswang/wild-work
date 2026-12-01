@@ -3555,6 +3555,7 @@ function openSettings() {
   setExpiringDays(state.expiring_days);
   $("selExpiring").value = String(EXPIRING_DAYS);
   $("chkLoopGuard").checked = state.loop_guard !== false; // 缺省（旧后端）按开启显示
+  $("chkRepairToolPairing").checked = state.repair_tool_pairing !== false; // 同上：旧后端不读该字段时按开启显示（与服务端默认值一致）
   $("chkBodyLog").checked = !!state.body_log;
   syncListenRisk(); // 按当前监听地址初始化警告条与必填星号
   $("settingsOverlay").classList.remove("hidden");
@@ -4125,6 +4126,14 @@ async function saveSettings() {
   if (loopGuardOn !== (state.loop_guard !== false)) {
     try {
       await api("/api/config/loop_guard", { on: loopGuardOn });
+    } catch (e) { toast(e.message); return; }
+  }
+
+  // 4a) 悬空 tool_call 修补开关（独立端点即时生效；只影响转发前的请求体修补）
+  const repairOn = $("chkRepairToolPairing").checked;
+  if (repairOn !== (state.repair_tool_pairing !== false)) {
+    try {
+      await api("/api/config/repair_tool_pairing", { on: repairOn });
     } catch (e) { toast(e.message); return; }
   }
 

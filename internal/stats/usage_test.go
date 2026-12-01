@@ -49,7 +49,7 @@ func TestRequestLogRing(t *testing.T) {
 func TestTokenUsageWindows(t *testing.T) {
 	s := newTestStats(t)
 	base := time.Date(2026, 10, 20, 12, 0, 0, 0, time.Local)
-	old := base.AddDate(0, 0, -40)                          // 落在 30 日窗口外、计入 all
+	old := base.AddDate(0, 0, -40)                             // 落在 30 日窗口外、计入 all
 	s.AddUsage("workbuddy/m", 20, 10, 0, 0, 0, false, old)  // 30 token
 	s.AddUsage("workbuddy/m", 30, 20, 0, 0, 0, false, base) // 50 token（今日=base）
 	day2 := base.AddDate(0, 0, 1)

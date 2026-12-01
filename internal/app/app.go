@@ -67,7 +67,7 @@ import (
 )
 
 // Version 版本号。
-const Version = "2.14.0"
+const Version = "2.14.1"
 
 const (
 	loginTimeout   = 5 * time.Minute
@@ -183,6 +183,10 @@ type App struct {
 	// efSyncer 面板保存思考强度映射后推给 server.Handler（热更新注入表）。
 	// 由 main.go 注入；nil 时仅写配置不热更。
 	efSyncer func(efforts map[string]string)
+
+	// repairSyncer 面板保存「悬空 tool_call 修补」开关后推给 server.Handler（热生效）。
+	// 由 main.go 注入；nil 时仅写配置不热更（重启后由 Config 初始值生效）。
+	repairSyncer func(on bool)
 
 	// customSyncer 面板保存自定义渠道后热更新（R66）。
 	// 由 main.go 注入；nil 时仅写配置不热更。
@@ -3402,6 +3406,29 @@ func (a *App) SetBodyLog(on bool) error {
 	return nil
 }
 
+// SetRepairToolPairing 开关「悬空 tool_call 自动修补」（R173）：保存配置并热生效。
+//
+// 生效机制：开关值存在 server.Handler 的可热更新字段里（Handler.SetRepairToolPairing），
+// 每个请求读一次，不需重启——与思考链防癞同款热切换口径。
+func (a *App) SetRepairToolPairing(on bool) error {
+	a.mu.Lock()
+	a.cfg.RepairToolPairing = on
+	err := config.Save(a.cfg, a.cfgPath)
+	syncer := a.repairSyncer
+	a.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if syncer != nil {
+		syncer(on)
+	}
+	log.Printf("悬空 tool_call 修补已%s", map[bool]string{true: "开启", false: "关闭"}[on])
+	return nil
+}
+
+// SetRepairToolPairingSyncer 注入修补开关的热更新回调（由 main.go 注入：推给 server.Handler）。
+func (a *App) SetRepairToolPairingSyncer(fn func(on bool)) { a.repairSyncer = fn }
+
 // SetExpiringDays 更新「积分汇总」临期口径（自然日，1/2/7）：保存配置 → 推给所有
 // 调度器 → **立即刷一轮积分**让面板当场生效。
 //
@@ -4291,6 +4318,9 @@ type State struct {
 	// LoopGuard 思考链死循环检测（发癫拦截）是否开启（只读，保存走 POST /api/config/loop_guard）。
 	LoopGuard bool `json:"loop_guard"`
 
+	// RepairToolPairing 悬空 tool_call 修补是否开启（只读，保存走 POST /api/config/repair_tool_pairing）。
+	RepairToolPairing bool `json:"repair_tool_pairing"`
+
 	// ModelFallback 模型降级链（保存走 POST /api/config/model_fallback）。
 	ModelFallback []config.ModelFallbackRule `json:"model_fallback"`
 
@@ -4354,6 +4384,7 @@ func (a *App) GetState() State {
 	// oczen key 脱敏回显（与自定义渠道同一套 maskKey，面板侧靠 **** 识别未改动）
 	st.OczenAPIKey = maskKey(a.cfg.OczenAPIKey)
 	st.BodyLog = a.cfg.BodyLog
+	st.RepairToolPairing = a.cfg.RepairToolPairing
 	// 自定义渠道路由的 api_key 同样脱敏回显（不把上游密钥明文送进面板载荷）。
 	// 返回深拷贝而非配置引用，避免调用方意外改写配置。
 	st.CustomChannels = maskCustomChannels(a.cfg.CustomChannels)
@@ -5139,6 +5170,17 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if err := a.SetBodyLog(req.On); err != nil {
+			apiError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("POST /api/config/repair_tool_pairing", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			On bool `json:"on"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if err := a.SetRepairToolPairing(req.On); err != nil {
 			apiError(w, http.StatusInternalServerError, err.Error())
 			return
 		}

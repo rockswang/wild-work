@@ -1014,6 +1014,19 @@ check("明细临期章 title 随口径变化（走 expiringLabel）",
 check("不再有写死的「今日到期（次日 00:00 失效算今日）」硬文案",
   !/今日到期（次日 00:00 失效算今日），选号时优先消耗/.test(raw));
 
+// ---- 场景 2.2：悬空 tool_call 修补开关（R173）----
+// 三条不变量：① 面板有开关；② 缺省按「开启」渲染（后端默认 true，前端若读成
+// false 会让用户在界面上"看到关闭"、实际后端在修补）；③ 保存走独立端点，且只在
+// 与 state 不同时提交（与思考链防癫同款口径，避免每次保存都白写一次配置）。
+check("设置里有悬空 tool_call 修补开关", /id="chkRepairToolPairing"/.test(idxHtml2));
+check("修补开关说明写明三种残缺形态（悬空/孤儿/隔断）",
+  /悬空调用/.test(idxHtml2) && /孤儿结果/.test(idxHtml2) && /隔断\/乱序/.test(idxHtml2));
+check("修补开关缺省按开启渲染（与后端默认值一致）",
+  /\("chkRepairToolPairing"\)\.checked = state\.repair_tool_pairing !== false/.test(raw));
+check("保存时调 /api/config/repair_tool_pairing 且仅在值变化时提交",
+  /\/api\/config\/repair_tool_pairing/.test(raw) &&
+  /repairOn !== \(state\.repair_tool_pairing !== false\)/.test(raw));
+
 // ---- 场景 2.5：模型查找面板（纯前端过滤，全量渲染 + 列表滚动） ----
 // 假缓存共 18 个模型：qodercn 2 + workbuddy 2 + loomy 12 + cline 1 + modelscope 1（含 13 个 qwen* 用于滚动断言）
 check("collectAllModels 展平全渠道 18 个模型", T.collectAllModels().length === 18, `实际 ${T.collectAllModels().length}`);

@@ -29,8 +29,7 @@ type ReqRow struct {
 	Mode      string  `json:"mode"` // "流" / "非流"
 	Status    int     `json:"status"`
 	TTFBMs    int64   `json:"ttfb_ms"`
-	Tok       int64   `json:"tok"`    // completion tokens（上游 usage 口径）
-	InTok     int64   `json:"in_tok"` // prompt tokens（上游 usage 口径；流式/非流式均填）
+	Tok       int64   `json:"tok"` // completion tokens（上游 usage 口径）
 	TokPerSec float64 `json:"tok_per_sec"`
 	TotalSec  float64 `json:"total_sec"`
 	Credit    float64 `json:"credit"` // 本次精确积分（有 usage 帧积分的渠道），0 = 无
@@ -58,6 +57,7 @@ type ModelStat struct {
 	TokPerSec     float64 `json:"tok_per_sec"`
 	TputWindowSec int     `json:"tput_window_sec"`
 	PerfSamples   int64   `json:"perf_samples"`
+
 	// 缓存利用率（今日）：CR = 命中 token 合计，CRCov = **上报该维度**请求的
 	// prompt 合计（分母），CRReqs = 上报请求数。CRRov==0 表示今日无样本，
 	// 前端显示「—」而不显示 0%（与「命中率真的为 0」区分开）。
@@ -71,13 +71,10 @@ type ModelStat struct {
 // TTFB 采样只统计「usage 记账成功」的请求（与表内「次数」列同口径，失败/截断请求
 // 不计，否则秒回错误会把首字节均值拉低成假象）：
 //   - ttfbSumMs / perfCnt：首字节耗时的分子与分母（算术平均）。
-//
 // 吞吐**不在**本结构里：它需要按秒分桶的滑动窗口，见 tputMeter。
 type modelEntry struct {
 	reqs   int64
 	tokens int64
-	inTok  int64
-	outTok int64
 	credit float64
 
 	// 缓存维度：cr = 命中 token 合计；crCov = **上报该维度**请求的 prompt 合计
@@ -130,8 +127,6 @@ func (s *Stats) AddUsage(model string, prompt, completion int64, credit float64,
 	}
 	m.reqs++
 	m.tokens += prompt + completion
-	m.inTok += prompt
-	m.outTok += completion
 	m.credit += credit
 	// 缓存：只有上游明确上报该维度时才计入（未上报的请求不稀释命中率）
 	if cacheReported {
