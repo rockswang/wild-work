@@ -872,6 +872,7 @@ func main() {
 		StickyMaxRequests: cfg.Server.StickyMaxRequests,
 		WebUI:             sub,
 		AttachAPI:         appInst.HandleAPI,
+		RepairToolPairing: cfg.RepairToolPairing, // 启动时载入悬空 tool_call 修补开关（默认开，二开保留）
 	})
 	inner.SetCustomRuntimes(initCustomServerRts)
 
