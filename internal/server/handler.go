@@ -22,6 +22,7 @@ import (
 	"wild-work/internal/loopguard"
 	"wild-work/internal/pool"
 	"wild-work/internal/provider"
+	"wild-work/internal/upstream"
 	// 别名 statsEngine：与运行统计引擎包名一致（本包无同名局部变量，别名仅为与 app 包对齐可读）
 	statsEngine "wild-work/internal/stats"
 )
@@ -121,6 +122,10 @@ type Config struct {
 
 	// ReasoningEfforts 思考强度注入映射初始值（面板保存后经 SetReasoningEfforts 热更新）。
 	ReasoningEfforts map[string]string
+
+	// RepairToolPairing 转发前修补悬空 tool_call 配对（上游断流残留 → 上游整会话拒收 11148）。
+	// 这是初始值；面板保存后经 SetRepairToolPairing 热更新（不必重启）。
+	RepairToolPairing bool
 }
 
 // stickyEntry 粘性路由记录：记录上次路由账号及连续使用次数。
@@ -155,6 +160,24 @@ type Handler struct {
 
 	runtimesMu sync.RWMutex               // 保护 customRts 动态热更新（R66）
 	customRts  map[provider.Kind]*Runtime // 自定义渠道运行时
+
+	repairMu      sync.RWMutex // 保护 repairPairing（面板可运行时修改）
+	repairPairing bool         // 悬空 tool_call 修补开关（cfg.RepairToolPairing 初始，热更新经 SetRepairToolPairing）
+}
+
+// SetRepairToolPairing 热更新「悬空 tool_call 修补」开关（面板保存后由 app 层回调）。
+// 不重启即生效：下一个请求即按新值；开关只影响转发前的请求体修补，不涉及任何账号状态。
+func (h *Handler) SetRepairToolPairing(on bool) {
+	h.repairMu.Lock()
+	h.repairPairing = on
+	h.repairMu.Unlock()
+}
+
+// repairEnabled 读当前修补开关（持锁：面板保存与转发路径并发）。
+func (h *Handler) repairEnabled() bool {
+	h.repairMu.RLock()
+	defer h.repairMu.RUnlock()
+	return h.repairPairing
 }
 
 // SetCustomRuntimes 热更新自定义渠道运行时（面板保存后由 app 层回调）。
@@ -264,7 +287,7 @@ func NewHandler(cfg Config) *Handler {
 	if cfg.StickyMaxRequests <= 0 {
 		cfg.StickyMaxRequests = config.DefaultStickyMaxRequests
 	}
-	h := &Handler{cfg: cfg, mux: http.NewServeMux(), sticky: make(map[string]*stickyEntry), ledger: cfg.Ledger, stats: cfg.Stats, fallbacks: cfg.ModelFallbacks, efforts: cfg.ReasoningEfforts}
+	h := &Handler{cfg: cfg, mux: http.NewServeMux(), sticky: make(map[string]*stickyEntry), ledger: cfg.Ledger, stats: cfg.Stats, fallbacks: cfg.ModelFallbacks, efforts: cfg.ReasoningEfforts, repairPairing: cfg.RepairToolPairing}
 	h.aliases = config.AliasIndex(cfg.ModelFallbacks) // 别名索引与规则同源派生（R129）
 	h.mux.HandleFunc("POST /v1/chat/completions", h.withAuth(h.chatCompletions))
 	h.mux.HandleFunc("POST /v1/images/generations", h.withAuth(h.imagesGenerations))
@@ -800,6 +823,20 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 必须放在 rewriteModel 之前——要记的是客户端发来的原始体，而非改写后的。
 	if h.ledger != nil {
 		h.ledger.TraceBody(rt.Kind.String(), clientModel, body)
+	}
+	// 悬空 tool_call 修补（repair_tool_pairing，R173）：上游断流会在客户端历史里留下
+	// 「assistant 声明了 tool_calls 但没有对应 tool 结果」的残缺记录，此后每轮请求都被
+	// 上游整体拒收（workbuddy 11148），会话报废且换模型无效。
+	//
+	// 为什么在 server 层做（而不是只在渠道的 PrepareBody 里）：自定义渠道完全不走
+	// PrepareBody，走 upstream.PrepareBody 的渠道也只覆盖「id 非空」的形态——修在这
+	// 一层对所有渠道一致生效。判据只有一份实现（internal/upstream.RepairToolPairing）。
+	if h.repairEnabled() && upstream.QuickToolPairing(body) {
+		if fixed, changed, nd, no, mv := upstream.RepairToolPairing(body); changed {
+			log.Printf("tool pairing repaired platform=%s model=%s dangling=%d orphan=%d moved=%d",
+				rt.Kind, clientModel, nd, no, mv)
+			body = fixed
+		}
 	}
 	// 统计/流水的归一 ID：新旧写法（cline-free/x 与 cline/cline-free/x）归一到同一串，
 	// 否则同一模型会在用量榜/请求日志里裂成两行（R59）；其余渠道为恒等变换。

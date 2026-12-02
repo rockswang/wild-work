@@ -4389,3 +4389,24 @@ ledger/stats 文件，而 `App.Close()` 原先不等它收尾 —— Windows 上
 
 - 11 个提示词常量与官方 4.0.0 客户端文本归档逐字比对一致（离线，未打上游）；`TestChatStreamOutboundShape` 锁死「tool 不得带 `cache_control`」「断点总数恰为 4」；变异验证（加回 tool 断点）确认变红。
 - go build / vet / 全量单测通过；`dist/wild-work.exe` 本地重建并核对版本号。
+
+# wild-work v2.14.1
+
+## 修复
+
+- **悬空 tool_call 自动修补：上游断流残留不再报废整个会话**（R173，PR #238，外部贡献）。客户端多轮历史里，上游断流会留下残缺的工具调用配对，此后**每一轮**请求都被上游整体拒收（workbuddy `11148 tool_call_sequence_broken`），整个会话报废且**换模型无效**——坏的是历史而不是模型。现网关在转发前修补三种形态：**悬空调用**补一条如实标注「上游中断，结果缺失」的合成结果、**孤儿结果**删除（含重复结果、结果先于声明）、**隔断/乱序**按声明顺序重排到紧跟 assistant 的位置。断流最多损失一步（重试即续），配对完整时零改动零开销。
+- 判据实现收敛为**唯一真源** `internal/upstream.RepairToolPairing`（FIFO 顺序感知配对），server 层转发前调用 ⇒ 覆盖**全部**渠道（含完全不走渠道 `PrepareBody` 的自定义渠道）；渠道侧既有的 `repack/cleanup` 降为「id 为空」的兜底并注释分工。同一 id 被两条 assistant 重复声明（断流重试把消息记重）这种形态，集合口径会漏、只有 FIFO 判据能发现。
+- 新增设置项 `repair_tool_pairing`（**默认开启**，面板可关、保存即热生效、支持 `WILDWORK_REPAIR_TOOL_PAIRING` 环境变量）。代价已写进面板说明：修补触发即重排消息，上游 prompt cache 前缀失效一次；断流最多损失一步。
+
+## 合入收尾（相对 PR 原样收窄）
+
+- 删除 `internal/server` 里的第四份重复实现（同一请求会被两层用不同判据先后处理）。
+- 删除 `humanize11148`：它只接在 2/5 个出口上、且改写上游 ≥400 错误体违反「上游错误原文透传」的既有纪律；可操作性改由修补日志与面板说明承担。
+- 删除 `body_log` 下把**完整请求体**写入 `data/ledger/fullbody-last.json` 的逻辑（硬编码路径与真实 ledger 目录无关，且把「上下文摘要（前 200 字）」这个既有诊断开关的爆炸半径放大成整段会话明文落盘）。
+- 删除 `ReqRow.InTok` 与 `modelEntry.inTok/outTok`（只在非流式分支赋值、无任何读取点）。
+
+## 验证
+
+- 新增回归 26 例：`internal/upstream`（15 例，含重复声明/其它字段保留/幂等且进渠道侧兜底零改动/预筛性能护栏）、`internal/server`（5 例真实 handler 路径，含开关开·关·热更新三轮）、`internal/config`（4 例，含「显式关闭必须落盘、重载不复活」）、`internal/app`（2 例，写盘+推 syncer+状态回显）。
+- 变异验证 7 处全部实测变红（预筛恒真 / 干净历史也重建 / 不补合成结果 / server 不调修补 / 热更新空实现 / 默认关 / app 不推 syncer）。
+- `go build` / `go vet` / 全量单测（55 包）与 `scripts/ui-static-check.mjs` 全通过；`dist/wild-work.exe` 本地重建并核对版本号。

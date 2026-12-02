@@ -228,6 +228,12 @@ type Config struct {
 	// 摘要含消息内容前 200 字预览，属临时排查工具，用完请关掉。
 	BodyLog bool `json:"body_log,omitempty"`
 
+	// RepairToolPairing 悬空 tool_call 自动修补：客户端历史里「assistant 声明了
+	// tool_calls 但没有对应 tool 结果」（上游断流残留）会让上游整体拒收
+	// （workbuddy 11148），整个会话报废且换模型无效。开启后网关在转发前补上合成
+	// 结果、删除孤儿结果——断流最多损失一步（重试即续），不再殃及整个会话。默认开。
+	RepairToolPairing bool `json:"repair_tool_pairing"`
+
 	// ModelFallback 模型降级链：请求模型在该渠道全部账号上限流冷却（no_healthy_account
 	// 的「模型全冷」形态）时，按 To 顺序找第一个仍有可用账号的备胎模型顶上，
 	// 响应头 X-Model-Fallback 标注实际使用的备胎。仅全冷场景触发，正常路由零开销；
@@ -362,6 +368,7 @@ func Default() *Config {
 	c.Compat.DefaultChannel = "workbuddy"
 	c.Compat.MaxTokensCap = 32000
 	c.Features.LoopGuard = true // 思考链死循环检测默认开启（面板可关）
+	c.RepairToolPairing = true  // 悬空 tool_call 修补默认开启（断流残留自动修复）
 	return c
 }
 
@@ -512,6 +519,10 @@ func applyEnv(c *Config) {
 	if v := os.Getenv("WILDWORK_LOOP_GUARD"); v != "" {
 		// 环境变量覆盖："0"/"false"/"no" 关闭，其余开启。
 		c.Features.LoopGuard = !(v == "0" || strings.EqualFold(v, "false") || strings.EqualFold(v, "no"))
+	}
+	if v := os.Getenv("WILDWORK_REPAIR_TOOL_PAIRING"); v != "" {
+		// 同上口径（与 WILDWORK_LOOP_GUARD 一致，免得多一种写法）。
+		c.RepairToolPairing = !(v == "0" || strings.EqualFold(v, "false") || strings.EqualFold(v, "no"))
 	}
 }
 
