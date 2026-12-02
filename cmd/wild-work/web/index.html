@@ -47,7 +47,7 @@
     <!-- ===== Tab: 账号管理 ===== -->
     <div class="mtab-body" id="mtabAccounts">
     <div class="panel-head">
-      <div class="panel-actions-wrap">
+      <div class="panel-actions-wrap" id="addAccountPanel">
         <!-- 渠道添加六列 grid，**占满整行宽度**（六列等宽、按钮在格内拉伸）；
              行数由渠道数决定（6 列 × 3 行 + 尾部 2 格）。
              摆位由 DOM 顺序决定（行主序自然流），勿再写内联 grid-column/grid-row：
@@ -65,29 +65,31 @@
                会落到 --primary（现与 --ch-wb 同值，改色板时就静默错色）。 -->
         <!-- 旧 Qoder 渠道已下线（代码保留，仅删界面入口） -->
         <div class="pa-group pa-right">
-          <button class="btn primary alt chatgpt" id="btnAddChatGPT" title="ChatGPT 网页逆向通道：凭据需从浏览器登录后粘贴（chatgpt.com 境内不可达，须先配代理）">＋ ChatGPT Web</button>
-          <button class="btn primary alt cline" id="btnAddCline" title="免费池渠道：粘贴官方 API Key，须为多个独立账号各自的 Key">＋ Cline</button>
-          <button class="btn primary alt codearts" id="btnAddCodeArts" title="CodeArts（华为云）：PKCE 授权登录，支持多账号；免费额度按 UTC+8 自然日重置">＋ CodeArts</button>
-          <button class="btn primary alt gemini" id="btnAddGemini" title="Gemini（Google Code Assist）：本机回调授权登录，支持多账号">＋ Gemini</button>
-          <button class="btn primary alt lobsterai" id="btnAddLobsterAI" title="LobsterAI（有道龙虾）：本机回调授权登录，支持多账号">＋ LobsterAI</button>
-          <button class="btn primary alt loomy" id="btnAddLoomy">＋ Loomy</button>
-          <button class="btn primary alt minimax" id="btnAddMiniMax" title="MiniMax Code（中国版）：设备码授权登录，支持多账号">＋ MiniMax</button>
-          <button class="btn primary alt modelscope" id="btnAddModelScope" title="ModelScope（魔搭国内站 api-inference.modelscope.cn）：粘贴 ms- Access Token，须已绑定阿里云账号并完成实名认证，token 区域须为国内站">＋ ModelScope</button>
-          <button class="btn primary alt modelscopeai" id="btnAddModelScopeAI" title="ModelScopeAI（魔搭国际站 api-inference.modelscope.ai）：粘贴 ms- Access Token，须已绑定阿里云账号并完成实名认证；两区 token 不通用">＋ ModelScopeAI</button>
-          <button class="btn primary alt monkeycode" id="btnAddMonkeyCode">＋ MonkeyCode</button>
-          <button class="btn primary alt officeace" id="btnAddOfficeAce" title="华为云果办：从本机 OfficeAce 客户端导入或自助 OAuth 登录">＋ OfficeAce</button>
-          <button class="btn primary alt qodercn" id="btnAddQoderCN">＋ QoderCN</button>
-          <button class="btn primary alt qodercom" id="btnAddQoderCOM">＋ QoderCOM</button>
-          <button class="btn primary alt trae" id="btnAddTrae">＋ TraeWork</button>
-          <button class="btn primary alt comate" id="btnAddComate" title="WPS Comate 渠道：粘贴浏览器 Cookie 里的 wps_sid，须为多个独立 WPS 账号各自的 sid">＋ WPS Comate</button>
-          <button class="btn primary alt lingxi" id="btnAddLingxi" title="WPS 灵犀渠道：粘贴 lingxi.kdocs.cn 的 wps_sid Cookie，须灵犀侧已开通（有智点余额），须为多个独立 WPS 账号各自的 sid">＋ WPS 灵犀</button>
-          <button class="btn primary alt wbai" id="btnAddWBAI">＋ WorkBuddyAI</button>
-          <button class="btn primary alt wb" id="btnAddWB">＋ WorkBuddyCN</button>
-          <button class="btn primary alt zcode" id="btnAddZCode" title="ZCode（智谱）：设备授权登录；积分领取依赖网页验证码，本工具不自动领取">＋ ZCode</button>
-          <button class="btn primary alt qwenwork" id="btnAddQwen">＋ 千问办公</button>
-          <button class="btn primary alt raccoon" id="btnAddRaccoon">＋ 小浣熊</button>
-          <button class="btn primary alt glm" id="btnAddGLM" title="体验渠道：仅文本对话，不支持工具调用/多模态">＋ 智谱清言</button>
-          <button class="btn primary alt doubao" id="btnAddDoubao" title="豆包（ByteDance Doubao）渠道">＋ 豆包</button>
+          <button class="btn primary alt chatgpt" id="btnAddChatGPT" data-add-ch="chatgpt" title="ChatGPT 网页逆向通道：凭据需从浏览器登录后粘贴（chatgpt.com 境内不可达，须先配代理）">＋ ChatGPT Web</button>
+          <button class="btn primary alt cline" id="btnAddCline" data-add-ch="cline" title="免费池渠道：粘贴官方 API Key，须为多个独立账号各自的 Key">＋ Cline</button>
+          <button class="btn primary alt codearts" id="btnAddCodeArts" data-add-ch="codearts" title="CodeArts（华为云）：PKCE 授权登录，支持多账号；免费额度按 UTC+8 自然日重置">＋ CodeArts</button>
+          <button class="btn primary alt deepai" id="btnAddDeepAI" data-add-ch="deepai" title="DeepAI Code：桌面端网页逆向通道；粘贴桌面端 API Key，或（后续）浏览器登录 / 粘贴回调地址 / 导入桌面凭据。每日免费额度按机器指纹发放，请一账号一 Key">＋ DeepAI Code</button>
+          <button class="btn primary alt gemini" id="btnAddGemini" data-add-ch="gemini" title="Gemini（Google Code Assist）：本机回调授权登录，支持多账号">＋ Gemini</button>
+          <button class="btn primary alt lobsterai" id="btnAddLobsterAI" data-add-ch="lobsterai" title="LobsterAI（有道龙虾）：本机回调授权登录，支持多账号">＋ LobsterAI</button>
+          <button class="btn primary alt loomy" id="btnAddLoomy" data-add-ch="loomy">＋ Loomy</button>
+          <button class="btn primary alt minimax" id="btnAddMiniMax" data-add-ch="minimax" title="MiniMax Code（中国版）：设备码授权登录，支持多账号">＋ MiniMax</button>
+          <button class="btn primary alt modelscope" id="btnAddModelScope" data-add-ch="modelscope" title="ModelScope（魔搭国内站 api-inference.modelscope.cn）：粘贴 ms- Access Token，须已绑定阿里云账号并完成实名认证，token 区域须为国内站">＋ ModelScope</button>
+          <button class="btn primary alt modelscopeai" id="btnAddModelScopeAI" data-add-ch="modelscopeai" title="ModelScopeAI（魔搭国际站 api-inference.modelscope.ai）：粘贴 ms- Access Token，须已绑定阿里云账号并完成实名认证；两区 token 不通用">＋ ModelScopeAI</button>
+          <button class="btn primary alt monkeycode" id="btnAddMonkeyCode" data-add-ch="monkeycode">＋ MonkeyCode</button>
+          <button class="btn primary alt officeace" id="btnAddOfficeAce" data-add-ch="officeace" title="华为云果办：从本机 OfficeAce 客户端导入或自助 OAuth 登录">＋ OfficeAce</button>
+          <button class="btn primary alt qodercn" id="btnAddQoderCN" data-add-ch="qodercn">＋ QoderCN</button>
+          <button class="btn primary alt qodercom" id="btnAddQoderCOM" data-add-ch="qodercom">＋ QoderCOM</button>
+          <button class="btn primary alt teleagent" id="btnAddTeleAgent" data-add-ch="teleagent" title="TeleAgent（中国电信 TeleAI 超级 Cowork）：浏览器登录自动捕获凭据；也可粘贴官方桌面端 X-Token，由本工具自动续期">＋ TeleAgent</button>
+          <button class="btn primary alt trae" id="btnAddTrae" data-add-ch="traework">＋ TraeWork</button>
+          <button class="btn primary alt comate" id="btnAddComate" data-add-ch="comate" title="WPS Comate 渠道：粘贴浏览器 Cookie 里的 wps_sid，须为多个独立 WPS 账号各自的 sid">＋ WPS Comate</button>
+          <button class="btn primary alt lingxi" id="btnAddLingxi" data-add-ch="lingxi" title="WPS 灵犀渠道：粘贴 lingxi.kdocs.cn 的 wps_sid Cookie，须灵犀侧已开通（有智点余额），须为多个独立 WPS 账号各自的 sid">＋ WPS 灵犀</button>
+          <button class="btn primary alt wbai" id="btnAddWBAI" data-add-ch="workbuddyai">＋ WorkBuddyAI</button>
+          <button class="btn primary alt wb" id="btnAddWB" data-add-ch="workbuddy">＋ WorkBuddyCN</button>
+          <button class="btn primary alt zcode" id="btnAddZCode" data-add-ch="zcode" title="ZCode（智谱）：设备授权登录；积分领取依赖网页验证码，本工具不自动领取">＋ ZCode</button>
+          <button class="btn primary alt qwenwork" id="btnAddQwen" data-add-ch="qwenwork">＋ 千问办公</button>
+          <button class="btn primary alt raccoon" id="btnAddRaccoon" data-add-ch="raccoon">＋ 小浣熊</button>
+          <button class="btn primary alt glm" id="btnAddGLM" data-add-ch="glm" title="体验渠道：仅文本对话，不支持工具调用/多模态">＋ 智谱清言</button>
+          <button class="btn primary alt doubao" id="btnAddDoubao" data-add-ch="doubao" title="豆包（ByteDance Doubao）渠道">＋ 豆包</button>
           <button class="btn primary alt custom" id="btnOpenCustomModels" title="自定义模型（OpenAI 兼容）：接入任意兼容端点，Provider 与模型都在一个弹窗里增删改">＋ 自定义模型</button>
         </div>
       </div>
@@ -96,6 +98,7 @@
          刷新积分 / 全部签到 沿用原标识与绑定，视图切换（卡片⇄列表）新增于此。
          与汇总条同宽并排在它上方，避免「添加账号」与「账号页级动作」混在一处。 -->
     <div class="fn-bar" id="acctFnBar">
+      <button class="btn tiny" id="btnShowHiddenChannels" title="管理账号页面渠道显示/隐藏">⛭</button>
       <button class="btn primary" id="btnRefreshAll">刷新积分</button>
       <button class="btn" id="btnCheckinAll">全部签到</button>
       <div class="fn-spacer"></div>
@@ -104,6 +107,7 @@
         <button class="seg-btn" data-view="list">列表</button>
       </div>
     </div>
+    <div id="hiddenChPanel" class="hidden-ch-panel hidden" aria-label="渠道显示设置"></div>
     <div id="creditSummary" class="credit-summary hidden" title="各渠道积分汇总（与账号卡片同源）"></div>
     <!-- 账号区：两种视图（卡片网格 / 列表）在同一容器内互斥渲染，由 app.js 切 .list-mode -->
     <div id="acctList" class="acct-grid"></div>
@@ -295,6 +299,49 @@
     </div>
     <div class="modal-actions">
       <button class="btn small" id="btnGLMCancel">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- TeleAgent：粘贴官方桌面端 X-Token（浏览器登录的兜底入口；签名协议见 internal/teleagent） -->
+<div class="overlay hidden" id="teleAgentOverlay">
+  <div class="modal modal-wide">
+    <div class="modal-title">粘贴桌面端 X-Token（TeleAgent 兜底登录）</div>
+    <div class="modal-body settings-body">
+      <div class="hint" style="margin-bottom:10px">
+        优先使用「＋ TeleAgent → 浏览器登录」：本工具会拉起独立浏览器并自动捕获凭据。
+        本弹层用于无法拉起浏览器、或想直接复用官方桌面端凭据的场景。
+      </div>
+      <div class="cfg-section">
+        <div class="cfg-heading">获取 X-Token</div>
+        <ol class="glm-steps">
+          <li>先在官方桌面端登录，打开开发者工具（Network），任意 <code>/superCowork/sapi</code> 请求的请求头里复制 <code>X-Token</code>；<code>app-auth/token.json</code> 是 Electron safeStorage 密文，不能直接读取。</li>
+          <li>同一账号<b>不要同时运行</b>官方桌面端：本工具会自动续期并轮换 token，桌面端若在运行会被顶下线（反之亦然）。</li>
+          <li>token 形如三段式 JWT（<code>xxx.yyy.zzz</code>），仅保存在本机 <code>auths/</code>，不会外传。</li>
+        </ol>
+        <textarea id="teleAgentTokenInput" class="input grow" spellcheck="false" autocomplete="off"
+                  placeholder="粘贴 X-Token（xxx.yyy.zzz）" style="width:100%;min-height:110px;font-family:ui-monospace,monospace"></textarea>
+      </div>
+
+      <div class="glm-warn">
+        <div class="glm-warn-title">⚠️ 与桌面端共用同一枚登录凭据</div>
+        <ol>
+          <li>本工具<b>会自动刷新</b> token（每 6 小时一轮，临近过期时请求路径也会先刷），刷新后立即落盘。</li>
+          <li>上游 refresh 会立即轮换凭据：官方桌面端若同时使用会被顶下线；只在本工具里用即可，客户端不用管。</li>
+          <li>若自动刷新失败（例如桌面端抢先轮换），卡片上会出现 ⟳，重新走「浏览器登录」或粘贴一枚新 token 即可恢复。</li>
+          <li>积分按 TeleAgent 账号计：同一账号重复粘贴不会扩额度。</li>
+        </ol>
+      </div>
+
+      <div class="hint">
+        渠道模型：<code>chat-pro</code>（智能）、<code>chat-flagship</code>（旗舰）、<code>chat-flash</code>（极速），
+        路由前缀为 <code>teleagent/</code>。对话与积分明细均为上游真实口径，签到 = 每日登录积分领取。
+      </div>
+      <div id="teleAgentErr" class="hint" style="color:var(--danger);min-height:18px"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn small" id="btnTeleAgentCancel">取消</button>
+      <button class="btn primary small" id="btnTeleAgentSubmit">验证并添加</button>
     </div>
   </div>
 </div>
@@ -610,6 +657,105 @@
     <div class="modal-actions">
       <button class="btn small" id="btnConfirmCancel">取消</button>
       <button class="btn small danger" id="btnConfirmOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- DeepAI Code（桌面端网页逆向通道）：一个弹层、四段入口（登录 / 粘贴回调 / 粘贴 Key /
+     桌面导入）。四条入口最终落在**同一条**落盘通道上（app.persistDeepAIAccount），
+     所以同一个账号无论从哪进都只有一个凭据文件。 -->
+<div class="overlay hidden" id="deepaiOverlay">
+  <div class="modal modal-wide">
+    <div class="modal-title" id="deepaiTitle">添加 DeepAI Code 账号</div>
+    <div class="modal-body settings-body">
+
+      <div class="cfg-section">
+        <div class="cfg-heading">出口（可选）</div>
+        <div class="hint" style="margin-bottom:8px">
+          填了就让这个账号<b>整个</b>从这条代理出去（对话 / 目录 / 积分都走它；登录调用不走）。
+          <b>每号一个出口</b>：住宅 IP 到期改这里即可，不用删号重加。
+          留空 = 直连（跟随环境里的 <code>HTTP(S)_PROXY</code> / <code>NO_PROXY</code>）。
+          支持 <code>host:port</code>、<code>http(s)://</code>、<code>socks5://</code>；
+          写坏会当场报错并<b>拒绝直连</b>（悄悄直连会让你以为在用独立出口，实际全挤在同一 IP）。
+          下面四条方式都会带上这个出口。
+        </div>
+        <input id="deepaiProxyInput" class="input grow" spellcheck="false" autocomplete="off"
+               placeholder="例：http://127.0.0.1:1080 或 1.2.3.4:8080（留空 = 直连）"
+               style="width:100%;font-family:ui-monospace,monospace">
+      </div>
+
+      <div class="cfg-section">
+        <div class="cfg-heading">方式一：浏览器登录（推荐）</div>
+        <div class="hint" style="margin-bottom:8px">
+          用<b>系统浏览器</b>打开 DeepAI Code 的授权页，登录后浏览器会跳回本机回环端口，
+          网关自动换取 API Key 并添加账号（你不需要看见 Key）。
+          登录页复用你日常浏览器的会话是<b>有意为之</b>（同一账号重登）；要加<b>第二个号</b>，
+          请先在 DeepAI 网页版退出、或用无痕窗口登录。
+        </div>
+        <div class="hint" style="margin-top:6px">
+          <button class="btn small primary" id="btnDeepAILogin">浏览器登录</button>
+        </div>
+      </div>
+
+      <div class="cfg-section">
+        <div class="cfg-heading">方式二：粘贴回调地址（浏览器不在网关同一台机器上时）</div>
+        <div class="hint" style="margin-bottom:8px">
+          上游只允许回调到 <code>http://127.0.0.1:&lt;端口&gt;/auth-callback</code>。当你在<b>别的机器</b>
+          上打开面板时，浏览器会停在那条打不开的地址上 —— 把地址栏里的<b>完整链接</b>
+          （含 <code>?code=…&amp;state=…</code>）复制到下面提交，网关会立刻换取凭据。
+          只粘 <code>code</code> 不行：没有 <code>state</code> 无法确认它属于本次登录。
+        </div>
+        <input id="deepaiCallbackInput" class="input grow" spellcheck="false" autocomplete="off"
+               placeholder="粘贴 http://127.0.0.1:端口/auth-callback?code=…&state=…"
+               style="width:100%;font-family:ui-monospace,monospace">
+        <div class="hint" style="margin-top:6px">
+          <button class="btn small primary" id="btnDeepAICallbackSubmit">提交回调地址</button>
+        </div>
+      </div>
+
+      <div class="cfg-section">
+        <div class="cfg-heading">方式三：粘贴桌面端 API Key</div>
+        <div class="hint" style="margin-bottom:8px">
+          在 DeepAI Code 桌面端登录后，从它的凭据里取 <code>Api-Key</code> 的值粘到下面。
+          本工具会用一次<b>零费用</b>的目录请求校验（不打对话、不动签到），通过才落盘到
+          <code>auths/deepai-&lt;uid&gt;.json</code>（仅属主可读），<b>不会</b>回显在页面上。
+        </div>
+        <input id="deepaiKeyInput" class="input grow" spellcheck="false" autocomplete="off"
+               placeholder="粘贴 API Key（可直接粘整行 Api-Key: …）"
+               style="width:100%;font-family:ui-monospace,monospace">
+        <div class="hint" style="margin-top:6px">
+          <button class="btn small primary" id="btnDeepAIKeySubmit">验证并添加</button>
+        </div>
+      </div>
+
+      <div class="cfg-section">
+        <div class="cfg-heading">方式四：从本机 DeepAI Code 桌面端导入</div>
+        <div class="hint" style="margin-bottom:8px">
+          读取官方桌面端的凭据文件（<code>~/.deepai-code/userdata/secrets/deepai-account.bin</code>，
+          或环境变量 <code>T3CODE_HOME</code> 指向的目录）。与粘贴 Key 走同一条校验+落盘通道，
+          不会重复建号；找不到就明确报「未找到」，不会猜路径。
+        </div>
+        <div class="hint" style="margin-top:6px">
+          <button class="btn small primary" id="btnDeepAIImport">从桌面端导入</button>
+        </div>
+      </div>
+
+      <div class="glm-warn">
+        <div class="glm-warn-title">⚠️ 一个账号一份 Key，且不要共用机器指纹</div>
+        <ol>
+          <li>上游的每日免费额度按<b>账号 + 机器指纹</b>发放。同一个号反复添加不会增加额度，
+            换个号才有意义。</li>
+          <li>本工具给每个账号各生成一枚机器指纹（保存在凭据文件里），<b>不要</b>把同一份凭据文件
+            复制给多个账号 —— 那会让它们互相抵消额度。</li>
+          <li>只有 <code>chat/completions</code> 面的 27 个模型可用；只认 <code>/responses</code>
+            的模型（付费最高那档）本工具不提供。</li>
+        </ol>
+      </div>
+
+      <div class="hint" id="deepaiErr" style="color:var(--danger)"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="btnDeepAICancel">关闭</button>
     </div>
   </div>
 </div>
@@ -971,13 +1117,22 @@
   </div>
 </div>
 
-<!-- 显示名修改弹层 -->
-<div class="overlay hidden" id="renameOverlay">
+<!-- 账号设置弹层（显示名 + 出口；出口栏只对「有出口语义」的渠道显示） -->
+<div class="overlay hidden" id="accountProxyOverlay">
   <div class="modal">
-    <div class="modal-title">修改显示名</div>
+    <div class="modal-title">账号设置</div>
     <div class="modal-body">
       <div class="hint" style="margin:0 0 6px">账号：<span id="rnUid" style="font-family:ui-monospace,monospace"></span></div>
       <input id="rnInput" class="input grow" style="width:100%" spellcheck="false" maxlength="60" placeholder="输入新的显示名（1-60 字符）">
+      <div id="acctProxyRow" class="hidden" style="margin-top:12px">
+        <div class="hint" style="margin:0 0 6px">出口（该账号的代理；留空 = 直连）</div>
+        <input id="acctProxyInput" class="input grow" style="width:100%;font-family:ui-monospace,monospace"
+               spellcheck="false" autocomplete="off" placeholder="例：http://127.0.0.1:1080 或 1.2.3.4:8080">
+        <div class="hint" style="margin-top:6px">
+          对话 / 目录 / 积分都从这个出口出去；写坏会报错并拒绝直连（不会悄悄退回直连）。
+          与「设置 → 备用上游通道」无关：那条是全局按需取用的通道，这里管的是<b>这个号</b>的出口。
+        </div>
+      </div>
     </div>
     <div class="modal-actions">
       <button class="btn small" id="btnRenameCancel">取消</button>

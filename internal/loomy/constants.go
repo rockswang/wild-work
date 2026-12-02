@@ -3,7 +3,9 @@
 // 协议要点（2026-09-22 实测，见 本地 docs/loomy渠道接入备忘.md、本地 docs/loomy-raccoon接入记录.md）：
 //   - 推理：POST https://loomyad.xunfei.cn/api/v1/chat/completions（OpenAI 兼容，SSE）。
 //     请求头必须同时带 `Authorization: Bearer <session>`、`token: <session>`（客户端双写）、
-//     `traceparent`（**缺失会挂死到超时**，官方源码注释实测）、`loomy-version`。
+//     `traceparent`（**缺失会挂死到超时**，官方源码注释实测）、`loomy-version`；
+//     归因头族 `ChatId`/`MsgId`/`InvokeOrigin`/`X-Loomy-Request-Purpose` 与官方客户端
+//     chat 链路逐项对齐（`TurnId` 官方也可缺，本渠道不发）。
 //   - 模型目录：GET https://loomyad.xunfei.cn/api/v1/models
 //     → 含 reasoning_enabled / reasoning_catalog_version 与每模型 reasoning_efforts（**上游权威档位**）。
 //   - 档位：客户端要"关思考"时，官方客户端会发三件套
@@ -55,8 +57,19 @@ const ChannelName = "loomy"
 const DefaultModel = "deepseek-v4-flash-0731"
 
 // AppVersion 客户端版本（`loomy-version` 头）。桌面版升级后需同步（读
-// `resources/app.asar.unpacked/package.json` 的 version；取证时为 0.9.38）。
-const AppVersion = "0.9.38"
+// `resources/app.asar.unpacked/package.json` 的 version；2026-11-29 取证为 0.9.39）。
+const AppVersion = "0.9.39"
+
+// 官方客户端 chat/completions 的归因头取值。
+//
+// 证据：app.asar.unpacked/electron/utils/request-purpose.js（17 个用途值）、
+// opencode/stream-coordinator.js:842-847（主对话强制 chat.message + invokeOrigin=user）。
+const (
+	// RequestPurposeChatMessage 主对话用途（其余 16 个用于标题/记忆/技能等辅助链路）。
+	RequestPurposeChatMessage = "chat.message"
+	// InvokeOriginUser 用户发起的调用（官方另一取值是 system）。
+	InvokeOriginUser = "user"
+)
 
 // staticModels 静态兜底模型表（/models 不可用时）。
 // ContextWindow/MaxTokens 与倍率均来自 2026-09-22 实测；倍率从名称文本（xN.N）解析。

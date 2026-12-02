@@ -1,6 +1,6 @@
 package app
 
-// R173：「悬空 tool_call 修补」开关在 app 层的两条接线。
+// R179：「悬空 tool_call 修补」开关在 app 层的两条接线。
 //
 //   - SetRepairToolPairing：写配置 + 落盘 + 推 syncer（面板保存后必须热生效，
 //     否则面板显示「已关闭」而转发路径仍在修补）；

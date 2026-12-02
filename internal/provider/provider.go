@@ -94,6 +94,18 @@ const (
 	// 纯文本对话 + 生图，**无工具调用**、无签到、无额度端点（积分「不适用」）。
 	// ⚠️ 本渠道**必须走代理**才能用（境内不可达），见 internal/chatgpt 包注释。
 	ChatGPT Kind = "chatgpt"
+	// DeepAI Code（api.deepai.org 的 `/deepai_code/*` 协议面）：OpenAI chat 兼容 + 自有
+	// 计费车道（`X-DeepAI-Code-Theos`）与机器指纹头。凭据是一枚**不轮换**的 API Key
+	// （无 refresh 端点），多入口（浏览器 PKCE / 粘贴回调 / 粘贴 Key / 桌面凭据导入）。
+	// 额度是真实积分（术语「Theos」），但**每日免费额度按机器指纹发放** ⇒ 每个账号各持
+	// 一枚机器指纹，不可共用（见 internal/deepai 包注释）。
+	DeepAI Kind = "deepai"
+	// TeleAgent 中国电信 TeleAI「超级 Cowork」（agent.teleai.com.cn）：粘贴型渠道，
+	// 凭据是官方桌面端的 X-Token（与桌面端**共用**，/cowork/auth/token-refresh 会轮换），
+	// 对话面 OpenAI 兼容但必须用 X-SuperAgent v1 HMAC 签名（详见 internal/teleagent）。
+	// 本工具按 6 小时自动 refresh 并落盘，桌面端同时运行会被顶下线；有每日登录积分签到，
+	// 有积分明细。
+	TeleAgent Kind = "teleagent"
 	// Doubao 豆包（ByteDance，www.doubao.com「工作模式」）：粘贴/扫码型渠道，
 	// 凭据是网页登录 Cookie（sessionid 等）。对话走**桌面客户端身份**（aid=582478、
 	// agent_mode=1 工作模式），不需要 a_bogus 签名；上游无 refresh 端点 ⇒ 无自动续期，
@@ -125,7 +137,7 @@ func BuiltinKinds() map[string]bool {
 var builtinKindList = []Kind{
 	WorkBuddy, WorkBuddyAI, TraeWork, Qoder, QoderCN, QoderCOM,
 	QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, Oczen, GLM, Cline, OfficeAce, Kilo, Minimax, LobsterAI,
-	Gemini, CodeArts, ZCode, Comate, Lingxi, ModelScope, ModelScopeAI, Doubao, ChatGPT,
+	Gemini, CodeArts, DeepAI, ZCode, Comate, Lingxi, ModelScope, ModelScopeAI, Doubao, ChatGPT, TeleAgent,
 }
 
 // DisplayNames 渠道**显示名**的 Go 侧真源（面板文案、`/v1/models` 之外的展示处同源）。
@@ -153,6 +165,7 @@ var DisplayNames = map[Kind]string{
 	ZCode:        "ZCode",
 	Gemini:       "Gemini",
 	CodeArts:     "CodeArts",
+	DeepAI:       "DeepAI Code",
 	Cline:        "Cline",
 	OfficeAce:    "OfficeAce",
 	Comate:       "WPS Comate",
@@ -162,6 +175,8 @@ var DisplayNames = map[Kind]string{
 	ModelScopeAI: "ModelScopeAI",
 	// 显示名刻意写「Web」：与官方 OpenAI API 区分，说明这是网页逆向通道。
 	ChatGPT: "ChatGPT Web",
+	// 官方产品名是 TeleAgent（TeleAI 超级 Cowork），保留厂商前缀便于与其它渠道区分。
+	TeleAgent: "TeleAgent",
 }
 
 // DisplayName 渠道显示名；未登记时退回渠道 kind 本身（自定义渠道就走这条）。
@@ -470,6 +485,11 @@ type ModelInfo struct {
 	// false 表示是硬编码估算/占位（如渠道不返回该字段），
 	// 消费方（面板/API）不应把估值当作真实容量展示。
 	ContextFromAPI bool
+	// ContextFromProbe 标记 ContextWindow/MaxTokens 来自**上游实测探测**
+	// （例如用真实请求测 prompt/max_tokens 边界；TeleAgent 的 1M/393K/131K 即此类）。
+	// 它不是本次接口下发，也不是官方目录声明或面板手填；单独一位是为了让面板如实标注
+	// 「探测值」，不冒充成接口返回值。与 ContextFromAPI 互斥，同置时以 API 为准。
+	ContextFromProbe bool
 	// HandMeasured 标记 ContextWindow/能力字段是**本工具手工实测**得出的（非上游下发、
 	// 也非拍脑袋估算）。首例：cline 的 `measuredCaps` —— 上游 recommended-models
 	// 完全不返回上下文/能力字段，只能逐个实测（三暗号回忆验证排除静默截断）。
@@ -478,12 +498,12 @@ type ModelInfo struct {
 	// 为什么单独一个标志而不是直接置 ContextFromAPI=true：口径不同——
 	// 实测值不是「上游声明」，面板展示时必须能如实标注来源（否则就是把实测
 	// 冒充成官方值，违反 R46/issue #40 的「不把缺失信息当成确定结论」原则）。
-	// 消费方约定：has_context = ContextFromAPI || HandMeasured || ContextFromUser。
+	// 消费方约定：has_context = ContextFromAPI || ContextFromProbe || HandMeasured || ContextFromUser。
 	HandMeasured bool
 	// ContextFromUser 标记上下文/能力字段是**用户在面板手填**的（自定义渠道专用）：
 	// 既不是上游声明，也不是本工具实测，但同样是「有人对它负责」的确定值，
 	// 所以也要能展示（否则用户填了上下文却永远显示「未知」，等于白填）。
-	// 三者互斥，来源不同只为面板如实标注，不参与任何路由/容量计算。
+	// 四者互斥，来源不同只为面板如实标注，不参与任何路由/容量计算。
 	ContextFromUser bool
 	// 以下能力字段均为「已确认为 true」才置 true；数据缺失时保持 false（未知）。
 	// 未知与「明确不支持」在语义上不同，但对消费方（/v1/models 声明、UI 图标）
@@ -584,6 +604,33 @@ type Upstream interface {
 	// 上游未返回 usage 时为 nil（调用方记 0 token + 请求数）。
 	Stream(w http.ResponseWriter, r io.Reader, model string) (map[string]any, error)
 	Aggregate(r io.Reader, model string) (map[string]any, error)
+}
+
+// AccessTokenRefresher 是可选的渠道能力：没有独立 refresh token、靠轮换
+// access token 自身续期的上游（如 TeleAgent）实现它。未实现的渠道仍只认
+// RefreshToken —— 例如 ModelScope 的 ms- token 根本没有续期端点。
+type AccessTokenRefresher interface {
+	SupportsAccessTokenRefresh() bool
+}
+
+// CanRefreshToken 判断某个账号是否值得调用 Upstream.RefreshToken。
+// 有 refresh token 一律放行（既有渠道）；只有实现并声明能力的渠道允许
+// 仅凭 access token 续期，避免把「无续期端点」的粘贴型渠道误判成可刷新。
+func CanRefreshToken(a *auth.Auth, up Upstream) bool {
+	if a == nil {
+		return false
+	}
+	if a.RefreshTokenValue() != "" {
+		return true
+	}
+	if strings.TrimSpace(a.AccessTokenValue()) == "" {
+		return false
+	}
+	if up == nil {
+		return false
+	}
+	cap, ok := up.(AccessTokenRefresher)
+	return ok && cap.SupportsAccessTokenRefresh()
 }
 
 // ImageRequest 是生图/改图的入参（provider 无关形状，不绑定任何上游协议）。
@@ -753,6 +800,12 @@ type ResourceItem struct {
 	// 该渠道渲染成「Token 计数」面板，并与积分**分开统计**（不并入积分合计）。
 	// 零值（空串）保持既有语义 = 积分，向后兼容。
 	Unit string `json:"unit,omitempty"`
+	// Raw 上游下发的**原始数值串**（仅展示用，不参与任何算术）。
+	//
+	// 为什么需要：有的渠道余额是字符串浮点（DeepAI 的 `balance:"-7.58"`），面板按 int64
+	// 展示会四舍五入掉小数；把原始串放进明细行的 tooltip，用户才能和官网对上数字。
+	// 只有确实有「原始串」语义的渠道才填，其余留空（前端据此不渲染 tooltip）。
+	Raw string `json:"raw,omitempty"`
 }
 
 // Summarize 按 Usable 标记汇总条目：返回 (可消耗剩余, 不可消耗剩余)。

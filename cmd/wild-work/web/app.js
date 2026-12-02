@@ -678,7 +678,11 @@ function renderCreditDetail() {
     }
     // Token 条目用紧凑单位显示（上亿数字直接铺开会撑破表格）。
     const cellNum = (v) => (it.unit === "token" ? fmtTokens(v) : v);
-    html += `<tr${cls}><td>${esc(it.name)}${tag}</td><td>${cellNum(it.total)}</td><td>${cellNum(it.used)}</td><td>${cellNum(it.remain)}</td>`;
+    // 负数余额（DeepAI 的 Theos 可为负 = 已超额）：红字如实展示，不夹 0。
+    const numCell = (v) => (Number(v) < 0 ? `<span class="credit-neg">${cellNum(v)}</span>` : cellNum(v));
+    // 原始数值串（后端 ResourceItem.raw）：四舍五入后与官网小数对不上时，靠 tooltip 对上。
+    const rawTitle = it.raw ? ` title="上游原始值：${esc(it.raw)}"` : "";
+    html += `<tr${cls}><td${rawTitle}>${esc(it.name)}${tag}</td><td>${numCell(it.total)}</td><td>${numCell(it.used)}</td><td>${numCell(it.remain)}</td>`;
     if (hasExpiry) html += `<td${expCellCls}>${expCell}</td>`;
     html += `</tr>`;
   }
@@ -753,8 +757,8 @@ function renderTopbar() {
 }
 
 // 渠道显示名与 CSS 短类名（后端 group / 费率 channel 均为 provider.Kind）。
-const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", monkeycode: "MonkeyCode", raccoon: "小浣熊", loomy: "Loomy", oczen: "OpenCodeZen", kilo: "Kilo", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", cline: "Cline", officeace: "OfficeAce", comate: "WPS Comate", lingxi: "WPS 灵犀", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", doubao: "豆包", chatgpt: "ChatGPT Web" };
-const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", monkeycode: "monkeycode", raccoon: "raccoon", loomy: "loomy", oczen: "oczen", kilo: "kilo", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", cline: "cline", officeace: "officeace", comate: "comate", lingxi: "lingxi", modelscope: "modelscope", modelscopeai: "modelscopeai", doubao: "doubao", chatgpt: "chatgpt" };
+const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", monkeycode: "MonkeyCode", raccoon: "小浣熊", loomy: "Loomy", oczen: "OpenCodeZen", kilo: "Kilo", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", deepai: "DeepAI Code", cline: "Cline", officeace: "OfficeAce", comate: "WPS Comate", lingxi: "WPS 灵犀", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", doubao: "豆包", chatgpt: "ChatGPT Web", teleagent: "TeleAgent" };
+const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", monkeycode: "monkeycode", raccoon: "raccoon", loomy: "loomy", oczen: "oczen", kilo: "kilo", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", deepai: "deepai", cline: "cline", officeace: "officeace", comate: "comate", lingxi: "lingxi", modelscope: "modelscope", modelscopeai: "modelscopeai", doubao: "doubao", chatgpt: "chatgpt", teleagent: "teleagent" };
 const chLabel = (k) => CH_LABEL[k] || k;
 const chClass = (k) => CH_CLASS[k] || "custom";
 // ---------- 图表配色：与徽章同源，但保证同图任意两条线颜色可辨 ----------
@@ -853,7 +857,7 @@ function varyColor(hex, i) {
 // Loomy 同样已实现签到（宠物每日打工奖励，见 internal/loomy/checkin.go），故也在名单外。
 // 注意：Loomy 的奖励判据是「当日有效对话轮次」（上游算），未在官方客户端用过该账号时
 // 领取结果会是「未达档位」——那是如实状态，不是按钮坏了。
-const NO_EXPLICIT_CHECKIN = new Set(["workbuddyai", "qwenwork", "oczen", "kilo", "zcode", "gemini", "cline", "comate", "chatgpt"]);
+const NO_EXPLICIT_CHECKIN = new Set(["workbuddyai", "qwenwork", "oczen", "kilo", "zcode", "gemini", "cline", "comate", "chatgpt", "deepai"]);
 const noExplicitCheckin = (g) => NO_EXPLICIT_CHECKIN.has(g) || isCustomGroup(g); // 自定义渠道无签到活动（R66）
 // isCustomGroup 该分组是否为用户自定义 OpenAI 兼容渠道（R66）。
 // 以 state.custom_channels（后端 /api/state 下发，保存即热更新）为准，勿在前端另维护一份。
@@ -871,7 +875,7 @@ const isImportLocal = (ch) => IMPORT_LOCAL_CHANNELS.has(ch);
 // （见 internal/login_loomy）。故文案需按渠道区分，不能套用小浣熊那段。
 // WPS 灵犀同走 CDP 捕获（internal/login_lingxi）：主按钮浏览器自动登录，
 // 等价入口「粘贴 wps_sid」保留在 promptLogin 的 lingxi 分支（弹 lingxiOverlay）。
-const WEB_LOGIN_CHANNELS = new Set(["raccoon", "loomy", "lingxi"]);
+const WEB_LOGIN_CHANNELS = new Set(["raccoon", "loomy", "lingxi", "teleagent"]);
 const hasWebLogin = (ch) => WEB_LOGIN_CHANNELS.has(ch);
 // 粘贴凭据型渠道：没有浏览器登录编排，凭据由用户从官方站点自行创建后粘贴进来。
 // Cline：app.cline.bot → 注册账号 → Account / API Keys 建 sk_ Key（见 internal/cline）。
@@ -891,6 +895,9 @@ const NO_CHECKIN_TAG = {
   cline: "无签到",
   comate: "无签到",
   chatgpt: "无签到",
+  // DeepAI 的「签到」是 /theos 探测的副作用（回传上一轮 nonce），没有独立动作，
+  // 也没有可读的签到状态 ⇒ 灰标而非红/绿。
+  deepai: "随探针自动签到",
 };
 const noCheckinText = (g) => NO_CHECKIN_TAG[g] || "无签到";
 // 无积分概念的渠道（匿名通道）：积分区域显示「不适用」，并隐藏刷新积分/明细入口。
@@ -917,7 +924,7 @@ const isVirtualCh = (g) => VIRTUAL_ACCOUNTS.has(String(g || "workbuddy"));
 // 这种**不能自愈**的形态（客户端导入只拿得到不过期的网关 Basic），此时同样只能重新登录
 // 才能恢复积分/签到 —— 徽标与 ⟳ 入口由同一处逻辑驱动（见 renderAccounts 的 needRelogin）。
 // Lingxi 纳入（灵犀登录态失效可 ⟳ 重登：CDP 自动登录流 login_lingxi）。
-const RELOGIN_CHANNELS = new Set(["workbuddy", "workbuddyai", "traework", "qoder", "qodercn", "qodercom", "qwenwork", "raccoon", "officeace", "lingxi", "modelscope", "modelscopeai", "chatgpt"]);
+const RELOGIN_CHANNELS = new Set(["workbuddy", "workbuddyai", "traework", "qoder", "qodercn", "qodercom", "qwenwork", "raccoon", "officeace", "lingxi", "modelscope", "modelscopeai", "chatgpt", "teleagent"]);
 // ChatGPT Web：粘贴型渠道（Cookie 族 + Authorization），重登入口 = 同一个粘贴弹层。
 // 登录态失效（401 not_login）是**可自愈标记**（R76/R96），用户重贴凭据即可恢复 ——
 // 不放进 RELOGIN_CHANNELS 的话卡片上连 ⟳ 都不出现，账号就只有「删了重加」一条路。
@@ -963,6 +970,9 @@ function creditParts(a) {
     isToken,
     term: creditTermOf(a),
     num: isToken ? fmtTokens(a.credits) : a.credits,
+    // neg 负数余额（DeepAI 的 Theos 可为负 = 已超额）：如实展示，不夹 0、不改写，
+    // 只在渲染层加红字与说明（免费模型不受影响，这一点必须写在 tooltip 里）。
+    neg: !isToken && (Number(a.credits) || 0) < 0,
     expiring: (a.expiring_credits || 0) > 0
       ? (isToken ? fmtTokens(a.expiring_credits) : a.expiring_credits) : 0,
     unusable: (!isToken && (a.unusable_credits || 0) > 0) ? a.unusable_credits : 0,
@@ -984,7 +994,9 @@ function creditsText(a) {
     if (p.expiring) html += `<span class="credit-expiring"> (临期${p.expiring})</span>`;
     return html;
   }
-  let html = `<span class="credit-num">${p.num}</span><span>可用${creditTermWord(p.term)}</span>`;
+  const numCls = p.neg ? "credit-num credit-neg" : "credit-num";
+  const numTitle = p.neg ? ` title="余额为负：计量模型已超额不可用（免费模型不受影响）"` : "";
+  let html = `<span class="${numCls}"${numTitle}>${p.num}</span><span>可用${creditTermWord(p.term)}</span>`;
   if (p.expiring) html += `<span class="credit-expiring"> (临期${p.expiring})</span>`;
   if (p.unusable) html += `<span class="credit-unusable"> (不可用${p.unusable})</span>`;
   return html;
@@ -1005,7 +1017,9 @@ function creditsTextRow(a) {
   const unit = p.isToken
     ? `<span class="cr-unit" title="本渠道额度以 token 计量，与积分分开统计">tokens</span>`
     : `<span class="cr-unit">可用${creditTermWord(p.term)}</span>`;
-  const main = `<div class="cr-main has-unit"><span class="cr-num-box"><span class="credit-num">${p.num}</span></span>${unit}</div>`;
+  const numCls = p.neg ? "credit-num credit-neg" : "credit-num";
+  const numTitle = p.neg ? ` title="余额为负：计量模型已超额不可用（免费模型不受影响）"` : "";
+  const main = `<div class="cr-main has-unit"><span class="cr-num-box"><span class="${numCls}"${numTitle}>${p.num}</span></span>${unit}</div>`;
   let badges = "";
   if (p.expiring) badges += `<span class="credit-expiring"> (临期${p.expiring})</span>`;
   if (p.unusable) badges += `<span class="credit-unusable"> (不可用${p.unusable})</span>`;
@@ -1096,7 +1110,10 @@ function renderSummary() {
   // （否则用户粘完凭据只看得到一枚「不适用」开关，等于没刷出账号）。
   const naChs = chs0.filter((k) => isVirtualCh(k));
   const naAccts = naChs.reduce((n, k) => n + byCh[k].n, 0);
-  const chs = showNoCredit ? chs0 : chs0.filter((k) => !isVirtualCh(k));
+  let chs = showNoCredit ? chs0 : chs0.filter((k) => !isVirtualCh(k));
+  // 用户手动隐藏的渠道：从汇总条移除，但在末尾保留“已隐藏 N 渠道”入口。
+  const hiddenInSummary = chs.filter((k) => isChannelHidden(k));
+  chs = chs.filter((k) => !isChannelHidden(k));
 
   let total = 0, totalExp = 0, staleChs = 0;
   let html = `<span class="cs-title">积分汇总</span>`;
@@ -1130,6 +1147,11 @@ function renderSummary() {
       + ` role="button" tabindex="0" title="${esc(naTitle)}">`
       + `<span class="cs-n">不适用</span><span class="cs-num">${naAccts}号</span>`
       + `<span class="cs-n">${showNoCredit ? "收起" : "展开"}</span></span>`;
+  }
+  if (hiddenInSummary.length) {
+    html += `<span class="cs-chip clickable cs-hidden" data-hidden-toggle="1" role="button" tabindex="0"`
+      + ` title="有 ${hiddenInSummary.length} 个渠道被隐藏，点击打开渠道显示设置">`
+      + `<span class="cs-n">已隐藏</span><span class="cs-num">${hiddenInSummary.length}渠道</span></span>`;
   }
   html += `<span class="cs-chip cs-total" title="各渠道可用积分合计（不含「不可用」、匿名通道与 Token 计量渠道）">`
     + `<span class="cs-title">合计</span><span class="cs-num">${fmt(total)}</span>`
@@ -1182,6 +1204,111 @@ try { showNoCredit = localStorage.getItem(SHOW_NA_KEY) === "1"; } catch (e) { /*
 function persistShowNoCredit() {
   try { localStorage.setItem(SHOW_NA_KEY, showNoCredit ? "1" : "0"); } catch (e) { /* 忽略 */ }
 }
+
+// hiddenChannels 用户手动隐藏的渠道 key 集合（账号管理页「渠道显示」功能）。
+// 只影响账号区/汇总条展示，以及上方添加账号按钮/面板的可见性；不影响后端路由/签到/额度刷新。
+// 持久化到 localStorage。
+const HIDDEN_CH_KEY = "acct-hidden-channels";
+const HIDE_ADD_PANEL_KEY = "acct-hide-add-panel";
+let hiddenChannels = new Set();
+let hideAddAccountPanel = false;
+try {
+  const raw = JSON.parse(localStorage.getItem(HIDDEN_CH_KEY) || "[]");
+  if (Array.isArray(raw)) hiddenChannels = new Set(raw.filter((x) => typeof x === "string" && x));
+} catch (e) { hiddenChannels = new Set(); }
+try { hideAddAccountPanel = localStorage.getItem(HIDE_ADD_PANEL_KEY) === "1"; } catch (e) { hideAddAccountPanel = false; }
+function persistHiddenChannels() {
+  try { localStorage.setItem(HIDDEN_CH_KEY, JSON.stringify(Array.from(hiddenChannels))); } catch (e) { /* 忽略 */ }
+}
+function persistHideAddAccountPanel() {
+  try { localStorage.setItem(HIDE_ADD_PANEL_KEY, hideAddAccountPanel ? "1" : "0"); } catch (e) { /* 忽略 */ }
+}
+function isChannelHidden(key) { return hiddenChannels.has(String(key || "")); }
+function setChannelHidden(key, hidden) {
+  key = String(key || "");
+  if (!key) return;
+  if (hidden) hiddenChannels.add(key); else hiddenChannels.delete(key);
+  persistHiddenChannels();
+  if (hidden && acctFilter === key) acctFilter = null;
+  renderSummary();
+  renderAccounts();
+  applyAcctFilter();
+  applyAddAccountVisibility();
+}
+function setHideAddAccountPanel(hidden) {
+  hideAddAccountPanel = !!hidden;
+  persistHideAddAccountPanel();
+  applyAddAccountVisibility();
+  renderHiddenChannelPicker();
+}
+function applyAddAccountVisibility() {
+  const panel = $("addAccountPanel");
+  if (panel) panel.classList.toggle("hidden", hideAddAccountPanel);
+  // 单个添加按钮：按渠道隐藏（仅在面板显示时有意义；隐藏面板时整体已隐藏）
+  document.querySelectorAll("[data-add-ch]").forEach((btn) => {
+    const ch = btn.dataset.addCh || "";
+    btn.classList.toggle("hidden", isChannelHidden(ch));
+  });
+  const btn = $("btnShowHiddenChannels");
+  if (btn) btn.title = hideAddAccountPanel
+    ? "管理渠道显示/隐藏（添加账号面板当前已隐藏）"
+    : "管理账号页面渠道显示/隐藏";
+}
+function toggleHiddenChannelPicker() {
+  const panel = $("hiddenChPanel");
+  if (!panel) return;
+  panel.classList.toggle("hidden");
+  if (!panel.classList.contains("hidden")) renderHiddenChannelPicker();
+}
+function renderHiddenChannelPicker() {
+  const panel = $("hiddenChPanel");
+  if (!panel) return;
+  const byCh = channelSummaries(state.accounts || []);
+  const keys = chSummariesOrder(byCh);
+  // 也包含当前已隐藏但可能暂无账号的渠道（避免隐藏后找不到入口恢复）
+  for (const k of hiddenChannels) { if (!keys.includes(k)) keys.push(k); }
+  // 补齐“添加账号”按钮对应的渠道（即使无账号也可配置是否显示添加按钮）
+  document.querySelectorAll("[data-add-ch]").forEach((btn) => {
+    const k = btn.dataset.addCh;
+    if (k && !keys.includes(k)) keys.push(k);
+  });
+  const sorted = keys.slice().sort((a, b) => {
+    const la = chLabel(a), lb = chLabel(b);
+    return la < lb ? -1 : la > lb ? 1 : 0;
+  });
+  const panelToggle = `<div class="hidden-ch-section"><label class="hidden-ch-item hidden-ch-panel-toggle"><input type="checkbox" id="chkHideAddPanel" ${hideAddAccountPanel ? "checked" : ""}><span>隐藏整个“添加账号”面板</span></label><div class="hint">隐藏后上方所有渠道添加按钮不显示，可在此恢复。</div></div>`;
+  if (!sorted.length) {
+    panel.innerHTML = panelToggle + '<div class="hint">暂无可配置的渠道</div>';
+    const chk = panel.querySelector("#chkHideAddPanel");
+    if (chk) chk.addEventListener("change", () => setHideAddAccountPanel(chk.checked));
+    return;
+  }
+  const items = sorted.map((k) => {
+    const c = byCh[k];
+    const n = c ? c.n : 0;
+    const checked = isChannelHidden(k) ? "" : "checked";
+    const label = `${chLabel(k)}${n ? ` (${n}号)` : ""}`;
+    return `<label class="hidden-ch-item"><input type="checkbox" data-hch="${esc(k)}" ${checked}><span>${esc(label)}</span></label>`;
+  }).join("");
+  panel.innerHTML = panelToggle
+    + `<div class="hidden-ch-section"><div class="hidden-ch-section-title">渠道显示（取消勾选=隐藏该渠道账号与添加按钮）</div><div class="hidden-ch-grid">${items}</div></div>`
+    + `<div class="hidden-ch-actions"><button class="btn tiny" id="btnShowAllChannels">全部显示</button><button class="btn tiny" id="btnHideUnusedChannels">仅留有账号渠道</button></div>`;
+  const chkPanel = panel.querySelector("#chkHideAddPanel");
+  if (chkPanel) chkPanel.addEventListener("change", () => setHideAddAccountPanel(chkPanel.checked));
+  panel.querySelectorAll("input[data-hch]").forEach((inp) => {
+    inp.addEventListener("change", () => setChannelHidden(inp.dataset.hch, !inp.checked));
+  });
+  const showAll = panel.querySelector("#btnShowAllChannels");
+  if (showAll) showAll.onclick = () => { hiddenChannels.clear(); persistHiddenChannels(); acctFilter = null; renderSummary(); renderAccounts(); applyAcctFilter(); applyAddAccountVisibility(); renderHiddenChannelPicker(); };
+  const hideUnused = panel.querySelector("#btnHideUnusedChannels");
+  if (hideUnused) hideUnused.onclick = () => {
+    const by = channelSummaries(state.accounts || []);
+    hiddenChannels = new Set(chSummariesOrder(by).filter((k) => !by[k] || by[k].n === 0));
+    persistHiddenChannels(); if (acctFilter && isChannelHidden(acctFilter)) acctFilter = null;
+    renderSummary(); renderAccounts(); applyAcctFilter(); applyAddAccountVisibility(); renderHiddenChannelPicker();
+  };
+}
+
 // isNoCreditAcct 该账号是否「无积分概念」：以后端下发的 credits_na 为准（与汇总条同口径，
 // 含 R66 的自定义渠道动态判定），不在前端另维护一份渠道名单。
 // ⚠️ 它只决定「积分区显示不适用 + 隐藏刷新积分入口」，**不决定**是否默认收起（见 isVirtualAcct）。
@@ -1220,10 +1347,11 @@ function applyAcctFilter() {
   grid.querySelectorAll(ACCT_UNIT_SEL).forEach((card) => {
     // 变量名沿用 card：列表行与卡片是同一个「账号单元」，两种视图共用这条判据。
     const key = card.dataset.group || "";
-    // 两道独立过滤，取「与」：① 渠道 chip 筛选；② 收起「不适用」账号。
+    // 三道独立过滤，取「与」：① 渠道 chip 筛选；② 收起「不适用」账号；③ 用户手动隐藏渠道。
     // 必须同时判——筛选到某渠道时也不该把它被收起的「不适用」账号漏出来。
     const naHidden = !showNoCredit && card.dataset.na === "1";
-    const show = !naHidden && (!acctFilter || key === acctFilter);
+    const userHidden = isChannelHidden(key);
+    const show = !naHidden && !userHidden && (!acctFilter || key === acctFilter);
     card.classList.toggle("hidden", !show);
     if (show) shown++;
   });
@@ -1240,9 +1368,14 @@ function applyAcctFilter() {
   if (tip) {
     const total = grid.querySelectorAll(ACCT_UNIT_SEL).length;
     const naTotal = grid.querySelectorAll('.acct-card[data-na="1"], .acct-row[data-na="1"]').length;
-    const hide = total > 0 && shown === 0 && naTotal > 0;
+    const userHiddenTotal = Array.from(grid.querySelectorAll(ACCT_UNIT_SEL)).filter((u) => isChannelHidden(u.dataset.group || "")).length;
+    const hideByNa = total > 0 && shown === 0 && naTotal > 0 && userHiddenTotal === 0;
+    const hideByUser = total > 0 && shown === 0 && userHiddenTotal > 0;
+    const hide = hideByNa || hideByUser;
     tip.classList.toggle("hidden", !hide);
-    if (hide) {
+    if (hideByUser) {
+      tip.textContent = `已隐藏 ${hiddenChannels.size} 个渠道的账号 · 点击上方 ⛭「渠道显示」恢复`;
+    } else if (hideByNa) {
       tip.textContent = `已收起 ${naTotal} 个虚拟账号（oczen/kilo 匿名通道）· 点汇总条末尾的「不适用」展开`;
     }
   }
@@ -1264,11 +1397,30 @@ function bindSummaryFilter() {
     if (target.closest("[data-na-toggle]")) { toggleNoCredit(); return; }
     const chip = target.closest(".cs-chip.clickable");
     if (!chip) return;
+    // 新增：若点到已隐藏渠道 chip，打开设置面板
+    if (chip.classList.contains("cs-hidden")) { toggleHiddenChannelPicker(); return; }
     setAcctFilter(chip.dataset.wg || null);
   };
   el.addEventListener("click", (e) => pick(e.target));
   el.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(e.target); }
+  });
+}
+// bindHiddenChannelButtons 渠道显示/隐藏功能专用绑定（在页面加载后、DOM 就绪时一次绑定）。
+function bindHiddenChannelButtons() {
+  const btn = $("btnShowHiddenChannels");
+  if (!btn) return;
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation(); // 防止冲击 creditSummary 的 click 事件
+    toggleHiddenChannelPicker();
+  });
+  // 关闭面板时点击页面其他区域收起
+  document.addEventListener("click", (e) => {
+    const panel = $("hiddenChPanel");
+    const trigger = $("btnShowHiddenChannels");
+    if (!panel || !trigger) return;
+    const isClickInside = panel.contains(e.target) || trigger.contains(e.target);
+    if (!isClickInside) { panel.classList.add("hidden"); }
   });
 }
 
@@ -1521,6 +1673,7 @@ function renderAccounts() {
   const listMode = acctView === "list";
   grid.classList.toggle("list-mode", listMode);
   grid.innerHTML = listMode ? acctGroupsHtml() : state.accounts.map(acctCardHtml).join("");
+  applyAddAccountVisibility();
 }
 
 function renderTimes() {
@@ -1721,15 +1874,21 @@ function renderFees(fees) {
   };
 
   // 上下文标记：模型 ID 后的 (1M)/(180K) 小字标。
-  // has_context = 上游接口真实返回 / 本工具手工实测 / 用户在面板手填（R119）。
+  // has_context = 上游接口 / 上游边界探测 / 本工具实测 / 用户在面板手填（R119）。
   // tooltip 必须如实标出来源——不把实测/手填冒充成上游官方值，
   // 同时也不埋没它（cline 这类渠道上游根本不返回上下文，只能靠实测）。
-  const CAP_SRC_TEXT = { api: "上游接口返回", measured: "本工具实测值（仅供参考，非上游官方声明）", user: "面板手填值（非上游声明）" };
+  const CAP_SRC_TEXT = {
+    api: "上游接口返回",
+    probe: "上游实测探测值（非官方声明）",
+    measured: "本工具实测值（仅供参考，非上游官方声明）",
+    user: "面板手填值（非上游声明）",
+  };
   const ctxTag = (m) => {
     if (!m || !m.has_context || !m.context_window) return "";
-    // cap_source 优先（后端统一口径）；老后端无该字段时退回 hand_measured 二选一
-    const srcKey = m.cap_source || (m.hand_measured ? "measured" : "api");
+    // context_source 优先（上下文来源可能与能力来源不同）；老后端无该字段时退回旧口径
+    const srcKey = m.context_source || m.cap_source || (m.hand_measured ? "measured" : "api");
     const src = CAP_SRC_TEXT[srcKey] || CAP_SRC_TEXT.api;
+    // api 之外（边界探测/实测/手填）都带 *，并用警示色；具体来源写进 title。
     const hand = srcKey === "api" ? "" : "*";
     return ` <span class="ctx-tag${hand ? " hand" : ""}" title="上下文窗口：${fmtTokensCompact(m.context_window)} tokens（${src}）">(${fmtTokensCompact(m.context_window)}${hand})</span>`;
   };
@@ -1763,7 +1922,7 @@ function renderFees(fees) {
   // 模型 id 的 tooltip：能拿到上下文则按来源展示，否则明确说未知
   const modelTip = (m) => {
     const parts = [`模型：${m.model}`];
-    const srcKey = m.cap_source || (m.hand_measured ? "measured" : "api");
+    const srcKey = m.context_source || m.cap_source || (m.hand_measured ? "measured" : "api");
     if (m.has_context && m.context_window) {
       const src = srcKey === "api" ? "" : `（${CAP_SRC_TEXT[srcKey]}）`;
       parts.push(`上下文窗口：${fmtTokensCompact(m.context_window)}${src}`);
@@ -1787,12 +1946,18 @@ function renderFees(fees) {
     if (m.free) {
       return `<span class="rate-free" title="上游标注为免费（x0.00）">✦ Free</span>`;
     }
+    // 按次计价（如 DeepAI 的 "N Theos/次"）：不是 token 倍率，直接显示单价。
+    if (m.note && /\/次$/.test(m.note)) {
+      return `<span class="rate-paid" title="按次计价">${esc(m.note)}</span>`;
+    }
     return `<span class="rate-paid">x${m.rate.toFixed(2)}</span>`;
   };
 
   // 促销标签：使用上游给的颜色（原本被拼在文案里没解析）
   const noteCell = (m) => {
     if (!m || !m.note) return "";
+    // 按次计价单价已在倍率列展示，不重复。
+    if (/\/次$/.test(m.note)) return "";
     const style = m.color ? ` style="color:${esc(m.color)}"` : "";
     return ` <span class="rate-note"${style}>${esc(m.note)}</span>`;
   };
@@ -2133,6 +2298,14 @@ function promptLogin(channel) {
     return;
   }
 
+  // DeepAI Code：本票只有「粘贴 API Key」一条入口（浏览器登录/粘贴回调/桌面凭据导入是
+  // 后续票的交付物，届时在同一个弹层里加分段）。没有 CDP/扫码路径：凭证是桌面端签发的
+  // API Key，不是网页会话 Cookie。
+  if (channel === "deepai") {
+    openDeepAIDialog();
+    return;
+  }
+
   // OfficeAce（华为云果办）：主按钮走自助 OAuth（打开华为云授权页），
   // 次按钮回退到「从本机 OfficeAce 客户端导入」。
   if (channel === "officeace") {
@@ -2158,6 +2331,27 @@ function promptLogin(channel) {
   if (hasWebLogin(channel)) {
     pendingAction = "login";
     $("lcTitle").textContent = "添加 " + name + " 账号";
+    if (channel === "teleagent") {
+      // TeleAgent：CDP 捕获官方网页登录后的 operationToken（internal/login_teleagent）。
+      // 桌面端 X-Token 粘贴保留为兜底：桌面 token 用系统钥匙串加密，本工具不读取。
+      $("lcMsg").innerHTML = `点击「浏览器登录」会打开一个<b>独立的浏览器窗口</b>并前往 TeleAgent 官方登录页，`
+        + `请在其中正常登录（扫码 / 手机号均可）。登录成功后本工具会自动捕获凭据并添加账号，`
+        + `之后由本工具自动续期，不需要再填客户端 token。`
+        + `<div class="glm-warn" style="margin-top:10px">`
+        + `<div class="glm-warn-title">⚠️ 与官方桌面端互踢</div>`
+        + `本工具会自动刷新 token；官方桌面端若同时使用会被顶下线。`
+        + `想复用桌面端凭据时，可点下方「粘贴桌面端 X-Token」；桌面端 token 用系统钥匙串加密，本工具不读取。`
+        + `</div>`;
+      $("btnLoginConfirm").textContent = "浏览器登录";
+      altBtn.textContent = "粘贴桌面端 X-Token";
+      altBtn.classList.remove("hidden");
+      altBtn.onclick = () => {
+        $("loginConfirmOverlay").classList.add("hidden");
+        openTeleAgentDialog();
+      };
+      $("loginConfirmOverlay").classList.remove("hidden");
+      return;
+    }
     if (channel === "loomy") {
       // Loomy 的机制与小浣熊不同：不拉浏览器、不捕获凭据，而是由本工具起一个本机登录引导页，
       // 用户在页面里填手机号 + 短信验证码（见 internal/login_loomy）。
@@ -2307,7 +2501,7 @@ async function importLocal(channel) {
   }
 }
 
-async function startLogin(channel, accountLabel) {
+async function startLogin(channel, accountLabel, proxy) {
   // 粘贴型渠道（ModelScope 两区 / ChatGPT Web）没有后端登录编排：直接用同一个粘贴层，
   // 否则 ⟳ 会打 /api/login/start 并报 unknown login provider（死按钮）。
   if (isModelScopeCh(channel)) return promptLogin(channel);
@@ -2320,14 +2514,16 @@ async function startLogin(channel, accountLabel) {
   // （2026-10-18：卡片 ⟳ 曾直接 startLogin('officeace') 而只弹 unknown login provider。）
   if (channel === "officeace") return startOfficeAceWebLogin();
   try {
-    const r = await api("/api/login/start", { channel, account_label: accountLabel || "" });
+    // proxy：账号级出口（仅 deepai 消费）。登录那一刻账号还不存在，后端先暂存、
+    // 等凭据换回来再随账号落盘 —— 所以必须带在 start 上，而不是落盘之后再补。
+    const r = await api("/api/login/start", { channel, account_label: accountLabel || "", proxy: proxy || "" });
     const url = r.auth_url;
     if (!url) { toast("无法获取登录链接"); return; }
     $("loginTitle").textContent = `添加 ${chLabel(channel)} 账号`;
     // 三种情形（顺序即优先级）：
     //  ① 后端已用**无痕窗口**拉起（CodeArts）—— 绝不能 window.open：那会在日常浏览器里再开一个
     //     带登录态的标签页，用户又会被授权成老账号，无痕那一步就白做了；
-    //  ② 网页版登录渠道（glm / 小浣熊）—— 后端用独立 profile + CDP 拉起，同理不能 open
+    //  ② 网页版登录渠道（glm / 小浣熊 / TeleAgent）—— 后端用独立 profile + CDP 拉起，同理不能 open
     //     （那个标签页没有调试端口，捕获不到）；
     //  ③ 其余渠道 —— 由前端 window.open 打开（它们不需要隔离登录态）。
     if (r.backend_opened) {
@@ -2820,6 +3016,42 @@ function cancelComateLogin() {
   $("comateOverlay").classList.add("hidden");
 }
 
+// openTeleAgentDialog 打开 TeleAgent 的 X-Token 粘贴层（浏览器登录的兜底入口）。
+function openTeleAgentDialog() {
+  $("teleAgentTokenInput").value = "";
+  $("teleAgentErr").textContent = "";
+  $("teleAgentOverlay").classList.remove("hidden");
+  setTimeout(() => $("teleAgentTokenInput").focus(), 30);
+}
+
+// submitTeleAgentToken 提交官方桌面端的 X-Token（浏览器登录的兜底入口）。
+// 后端先解 JWT 取身份、再调一次只读用户中心探针（零积分消耗），通过后才落盘。
+// token 与官方桌面端共用：导入前请关闭桌面端，否则它启动/每 6 小时的自动刷新
+// 会轮换 token 并把本工具这份顶成失效。
+async function submitTeleAgentToken() {
+  const token = ($("teleAgentTokenInput").value || "").trim();
+  if (!token) { $("teleAgentErr").textContent = "请粘贴 X-Token"; return; }
+  if (token.split(".").length !== 3) {
+    $("teleAgentErr").textContent = "X-Token 应为三段式 JWT（形如 xxx.yyy.zzz）";
+    return;
+  }
+  const btn = $("btnTeleAgentSubmit");
+  btn.disabled = true;
+  $("teleAgentErr").textContent = "验证中…";
+  try {
+    await api("/api/login/teleagent_token", { token });
+    $("teleAgentOverlay").classList.add("hidden");
+    $("teleAgentTokenInput").value = "";
+    toast("TeleAgent 账号已添加");
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    $("teleAgentErr").textContent = e.message || "验证失败";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // submitClineKey 提交用户粘贴的 Cline 官方 API Key。
 // 后端只做「GET /api/v1/api-keys 验证 + 落盘」，零 token 消耗；
 // 返回的 warning 非空表示「这把 Key 与已有账号同属一个 Cline 账号」——
@@ -2988,6 +3220,100 @@ async function submitChatGPTAuth() {
   } catch (e) {
     // 失败：错误留在弹层里（不关、不清），用户只需改其中一段
     $("cgptErr").textContent = e.message || "验证失败";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ---------- DeepAI Code：粘贴桌面端 API Key ----------
+// 凭据是一枚不轮换的 API Key（无 refresh 端点）：失效只能重新登录桌面端再粘一枚。
+// 校验是**零费用**的目录请求（对话花 Theos、/theos 推进签到环，都不能当校验用）。
+function openDeepAIDialog() {
+  $("deepaiTitle").textContent = "添加 " + chLabel("deepai") + " 账号";
+  $("deepaiKeyInput").value = "";
+  $("deepaiCallbackInput").value = "";
+  $("deepaiErr").style.color = "var(--danger)";
+  $("deepaiErr").textContent = "";
+  $("deepaiOverlay").classList.remove("hidden");
+  setTimeout(() => $("deepaiKeyInput").focus(), 30);
+}
+// closeDeepAIDialog 关闭即清空输入：它是凭据，不得留在 DOM 里。
+// 方式一：浏览器登录（复用通用登录弹层：window.open 授权页 + 3s 轮询 + 粘贴回调行）。
+// 为什么不在这里自己轮询：通用那套已经把「login_busy 归零 / login_error 终态 /
+// 无痕窗口不能 window.open」这些坑踩平了，再来一份必然漂移。
+// deepaiProxy 弹层里那条共用「出口（可选）」输入（四条方式都吃它）。
+function deepaiProxy() {
+  const el = $("deepaiProxyInput");
+  return el ? (el.value || "").trim() : "";
+}
+
+async function startDeepAIBrowserLogin() {
+  $("deepaiErr").textContent = "";
+  const proxy = deepaiProxy();
+  closeDeepAIDialog();
+  await startLogin("deepai", "", proxy);
+}
+
+// 方式二：粘贴回调地址（浏览器与网关不同机时）。与通用弹层里的「提交」同一个端点、
+// 同一套错误语义（state 不匹配 / 只粘了 code 都会被拒，且流程不终止）。
+async function submitDeepAICallback() {
+  const url = ($("deepaiCallbackInput").value || "").trim();
+  if (!url) { $("deepaiErr").textContent = "请先粘贴浏览器地址栏里的完整链接"; return; }
+  $("deepaiErr").style.color = "var(--muted)";
+  $("deepaiErr").textContent = "提交中…";
+  try {
+    await api("/api/login/callback", { url });
+    $("deepaiCallbackInput").value = "";
+    closeDeepAIDialog();
+    toast("已提交回调地址，正在换取凭据…");
+    startLoginPoll();
+  } catch (e) {
+    $("deepaiErr").style.color = "var(--danger)";
+    $("deepaiErr").textContent = e.message || "提交失败";
+  }
+}
+
+// 方式四：从本机桌面端凭据导入（与粘贴 Key 同一条落盘通道）。
+async function importDeepAIDesktop() {
+  $("deepaiErr").style.color = "var(--danger)";
+  $("deepaiErr").textContent = "读取中…";
+  try {
+    const r = await api("/api/login/deepai_import", { proxy: deepaiProxy() });
+    $("deepaiErr").textContent = "";
+    toast(chLabel("deepai") + " 账号已导入" + (r.warning ? "：" + r.warning : ""));
+    closeDeepAIDialog();
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    $("deepaiErr").style.color = "var(--danger)";
+    $("deepaiErr").textContent = e.message || "导入失败";
+  }
+}
+
+function closeDeepAIDialog() {
+  $("deepaiKeyInput").value = "";
+  $("deepaiCallbackInput").value = "";
+  if ($("deepaiProxyInput")) $("deepaiProxyInput").value = "";
+  $("deepaiErr").textContent = "";
+  $("deepaiOverlay").classList.add("hidden");
+}
+async function submitDeepAIKey() {
+  const key = ($("deepaiKeyInput").value || "").trim();
+  if (!key) { $("deepaiErr").textContent = "请粘贴桌面端 API Key"; return; }
+  const btn = $("btnDeepAIKeySubmit");
+  btn.disabled = true;
+  $("deepaiErr").textContent = "验证中…";
+  try {
+    const r = await api("/api/login/deepai_key", { api_key: key, proxy: deepaiProxy() });
+    $("deepaiKeyInput").value = "";
+    closeDeepAIDialog();
+    if (r && r.warning) toast(r.warning, 8000);
+    toast(chLabel("deepai") + " 账号已添加");
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    // 失败：错误留在弹层里（不关、不清），用户只需换一枚 Key。
+    $("deepaiErr").textContent = e.message || "验证失败";
   } finally {
     btn.disabled = false;
   }
@@ -3307,10 +3633,11 @@ async function saveModelFallback() {
 const RESERVED_CHANNEL_NAMES = new Set([
   "workbuddy", "workbuddyai", "traework", "traecode", "qoder", "qodercn", "qodercom",
   "qwenwork", "monkeycode", "raccoon", "loomy", "oczen", "kilo", "minimax", "lobsterai",
-  "zcode", "gemini", "codearts", "glm", "cline", "officeace", "comate", "lingxi",
+  "zcode", "gemini", "codearts", "deepai", "glm", "cline", "officeace", "comate", "lingxi",
   "modelscope", "modelscopeai",
   "doubao", // 豆包（扫码/Cookie 渠道）
   "chatgpt", // ChatGPT 网页逆向通道
+  "teleagent", // TeleAgent（中国电信 TeleAI）
   "cline-free", // ModelNamespaces：上游 ID 自带命名空间，自定义渠道不得占用
 ]);
 let editCustomChannels = [];
@@ -4169,30 +4496,52 @@ async function clearAdminPassword() {
   await ensureSession();
 }
 
-// ---------- 显示名修改弹层 ----------
-let renameUid = null;
+// ---------- 账号设置弹层（显示名 + 出口） ----------
+// 出口（账号级代理）只在 deepai 这类「Transport 真的按账号选出口」的渠道上有意义；
+// 别的渠道写进去是静默无效 —— 那种「看起来配了」比不显示更坏，所以代理栏按渠道隐藏。
+const PROXY_ACCT_CHANNELS = new Set(["deepai"]);
+let acctSetUid = null;
+let acctSetGroup = "";
+let acctSetProxy0 = "";
 
 function openRename(uid, currentName) {
   if (uid === "oczen-anon") { toast("OpenCodeZen 匿名通道账号不可改名"); return; }
   if (uid === "kilo-anonymous") { toast("Kilo 免费池账号不可改名"); return; }
-  renameUid = uid;
+  const a = ((state && state.accounts) || []).find((x) => x.uid === uid) || {};
+  acctSetUid = uid;
+  acctSetGroup = a.group || "";
+  acctSetProxy0 = a.proxy || "";
   $("rnUid").textContent = shortUid(uid);
   $("rnInput").value = currentName === shortUid(uid) ? "" : (currentName || "");
-  $("renameOverlay").classList.remove("hidden");
+  const canProxy = PROXY_ACCT_CHANNELS.has(acctSetGroup);
+  $("acctProxyRow").classList.toggle("hidden", !canProxy);
+  $("acctProxyInput").value = canProxy ? acctSetProxy0 : "";
+  $("accountProxyOverlay").classList.remove("hidden");
   $("rnInput").focus();
 }
 
 function closeRename() {
-  $("renameOverlay").classList.add("hidden");
-  renameUid = null;
+  $("accountProxyOverlay").classList.add("hidden");
+  if ($("acctProxyInput")) $("acctProxyInput").value = "";
+  acctSetUid = null;
+  acctSetGroup = "";
+  acctSetProxy0 = "";
 }
 
 async function saveRename() {
-  if (!renameUid) return;
+  if (!acctSetUid) return;
   const nickname = $("rnInput").value.trim();
   if (!nickname) { toast("显示名不能为空"); return; }
   try {
-    await api("/api/account/nickname", { uid: renameUid, nickname });
+    await api("/api/account/nickname", { uid: acctSetUid, nickname });
+    // 出口只在「有出口语义」且真的改过时才提交：避免「只改显示名」顺手把已配的出口冲掉。
+    if (PROXY_ACCT_CHANNELS.has(acctSetGroup)) {
+      const proxy = ($("acctProxyInput").value || "").trim();
+      if (proxy !== (acctSetProxy0 || "").trim()) {
+        await api("/api/account/proxy", { channel: acctSetGroup, uid: acctSetUid, proxy });
+        toast(proxy ? "出口已更新（下一次请求生效）" : "出口已清空，改为直连");
+      }
+    }
     toast("显示名已更新");
     closeRename();
     loadState();
@@ -4323,6 +4672,9 @@ function bind() {
   $("btnAddCline").onclick = () => promptLogin("cline");
   $("btnClineSubmit").onclick = submitClineKey;
   $("btnClineCancel").onclick = () => $("clineOverlay").classList.add("hidden");
+  $("btnAddTeleAgent").onclick = () => promptLogin("teleagent");
+  $("btnTeleAgentSubmit").onclick = submitTeleAgentToken;
+  $("btnTeleAgentCancel").onclick = () => $("teleAgentOverlay").classList.add("hidden");
   $("btnAddComate").onclick = () => openComateDialog();
   $("btnComateQrStart").onclick = () => startComateQr();
   $("btnAddDoubao").onclick = () => openDoubaoDialog();
@@ -4346,6 +4698,13 @@ function bind() {
   $("btnAddModelScope").onclick = () => promptLogin("modelscope");
   $("btnAddModelScopeAI").onclick = () => promptLogin("modelscopeai");
   $("btnAddChatGPT").onclick = () => promptLogin("chatgpt");
+  $("btnAddDeepAI").onclick = () => promptLogin("deepai");
+  // 四段入口**全部**必须绑上处理函数（死按钮事故已发生 3 次，ui-static-check 有护栏）。
+  $("btnDeepAILogin").onclick = startDeepAIBrowserLogin;
+  $("btnDeepAICallbackSubmit").onclick = submitDeepAICallback;
+  $("btnDeepAIImport").onclick = importDeepAIDesktop;
+  $("btnDeepAIKeySubmit").onclick = submitDeepAIKey;
+  $("btnDeepAICancel").onclick = closeDeepAIDialog;
   $("btnMsSubmit").onclick = submitMsToken;
   $("btnCgptSubmit").onclick = submitChatGPTAuth;
   $("btnCgptImport").onclick = importChatGPTFromDir;
@@ -4707,7 +5066,7 @@ function bind() {
 
   // 点击弹层空白处关闭
   $("settingsOverlay").onclick = (e) => { if (e.target === $("settingsOverlay")) closeSettings(); };
-  $("renameOverlay").onclick = (e) => { if (e.target === $("renameOverlay")) closeRename(); };
+  $("accountProxyOverlay").onclick = (e) => { if (e.target === $("accountProxyOverlay")) closeRename(); };
   $("helpOverlay").onclick = (e) => { if (e.target === $("helpOverlay")) closeHelp(); };
 
   // 积分明细浮窗的外部关闭路径（✕ / 点浮窗之外 / Esc）：document 级委托，绑定一次。
@@ -5083,6 +5442,8 @@ function bindMainTabs() {
 
   bindFeesTabs(); // 费率面板渠道标签切换（事件委托一次绑定）
   bindSummaryFilter(); // 积分汇总条 chip 点击筛选账号（事件委托一次绑定；**唯一**筛选入口）
+  bindHiddenChannelButtons();
+  applyAddAccountVisibility(); // 隐藏面板/按钮的首次应用
   // 功能按钮条的视图切换（卡片⇄列表）：按本地偏好回显高亮（默认卡片）。
   $("acctViewSeg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-view]");

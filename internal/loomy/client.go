@@ -3,6 +3,7 @@ package loomy
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -138,17 +139,12 @@ func traceparent() string {
 	return "00-" + hex.EncodeToString(b[:16]) + "-" + hex.EncodeToString(b[16:]) + "-01"
 }
 
-// applyAuth 写鉴权与追踪头（官方客户端 session 模式是 token 头 + Authorization **双写**）。
-// traceparent 每次现生成——非流式路径与别的调用点都走这一条，行为不变。
-func applyAuth(req *http.Request, a *auth.Auth) {
-	applyAuthTrace(req, a, "")
-}
-
-// applyAuthTrace 同 applyAuth，但允许调用方**显式指定** traceparent。
+// applyAuthTrace 写**推理网关**的鉴权与链路头：Authorization + token 双写、
+// traceparent、loomy-version、Accept（前三项与官方客户端 chat 链路逐项一致；
+// Accept 官方由 fetch 默认补 */*，这里固定 application/json）。
 //
-// tp == "" 时仍现生成（既有调用点逐字不变）；非空则原样使用。
-// 存在的理由：重试循环需要让同一次逻辑请求的多次尝试共用同一个链路标识，
-// 而 traceparent 在既有实现里是「发请求时现生成」，循环接不上。
+// tp == "" 时现生成；非空则原样使用。存在的理由：重试循环需要让同一次逻辑请求的
+// 多次尝试共用同一个链路标识，而 traceparent 原本是「发请求时现生成」，循环接不上。
 func applyAuthTrace(req *http.Request, a *auth.Auth, tp string) {
 	tok := session(a)
 	req.Header.Set("Authorization", "Bearer "+tok)
@@ -159,6 +155,135 @@ func applyAuthTrace(req *http.Request, a *auth.Auth, tp string) {
 	req.Header.Set("traceparent", tp)
 	req.Header.Set("loomy-version", AppVersion)
 	req.Header.Set("Accept", "application/json")
+}
+
+// applySessionAuth 写「只发 token」的鉴权头。
+//
+// 官方客户端目录面/积分面就是单发 token：model-service.js 的同步路径 authMode='token'、
+// points-service.js:123-125 只有 token。Authorization 双写与 traceparent/loomy-version
+// 都只出现在推理网关，照抄到这两面反而多出客户端没有的头。
+func applySessionAuth(req *http.Request, a *auth.Auth) {
+	req.Header.Set("token", session(a))
+}
+
+// ---------------------------------------------------------------------------
+// 对话归因头（官方客户端 chat 链路）
+// ---------------------------------------------------------------------------
+
+// chatAnchor 取请求体**首条 user 消息**的文本作为会话锚点（与 R116 同口径）。
+//
+// 为什么是首条而不是末条：官方 ChatId 是「一个会话一个」（前端 createChatId 在新建
+// 对话时生成、整段对话复用），首条 user 消息在整段对话里不变，正好当锚点；末条会
+// 随每轮变化，用它等于每轮换一个会话。工具回调追加的是 assistant/tool 消息，首条
+// user 同样不变。
+//
+// 只看文本：分片 content 里拼接 text 段，图片等非文本段忽略。解析失败 / 没有 user
+// 消息 / 文本为空 → 空串（调用方退化为随机 ChatId）。
+func chatAnchor(body []byte) string {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return ""
+	}
+	var messages []map[string]json.RawMessage
+	if err := json.Unmarshal(payload["messages"], &messages); err != nil {
+		return ""
+	}
+	for _, m := range messages {
+		var role string
+		_ = json.Unmarshal(m["role"], &role)
+		if role != "user" {
+			continue
+		}
+		if text := messageText(m["content"]); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// messageText 取一条消息 content 的文本（裸串或分片数组）。
+func messageText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return strings.TrimSpace(s)
+	}
+	var parts []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		var typ, text string
+		_ = json.Unmarshal(p["type"], &typ)
+		_ = json.Unmarshal(p["text"], &text)
+		if typ == "" || typ == "text" || typ == "input_text" {
+			b.WriteString(text)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// chatIdentity 生成一次逻辑对话请求的 ChatId / MsgId。
+//
+// 官方形态（前端 dist 的 createChatId/createMsgId）：ChatId = "chat-" + UUIDv4，
+// MsgId = "msg-" + UUIDv4。语义分层：
+//   - ChatId 会话级稳定：按「账号 uid + 会话锚点」派生（掺 uid 的理由同 R116——
+//     同一段对话被多个账号服务时不得共用会话 id）。重试与多轮复用同一个。
+//   - MsgId 调用级：每次逻辑请求新生成、重试复用（与 traceparent 同生命周期）。
+//
+// 无锚点（无 user 消息/解析失败）时退化为随机 ChatId：仍合法，只是这一请求自成
+// 一个会话。
+func chatIdentity(a *auth.Auth, body []byte) (chatID, msgID string) {
+	uid := ""
+	if a != nil {
+		uid = a.UID
+	}
+	if anchor := chatAnchor(body); anchor != "" {
+		chatID = "chat-" + deterministicUUID("loomy|"+uid+"|"+anchor)
+	} else {
+		chatID = "chat-" + randomUUID()
+	}
+	return chatID, "msg-" + randomUUID()
+}
+
+// deterministicUUID 把种子哈希成 UUIDv4 形态（版本/变体位按 RFC 4122 置位）。
+func deterministicUUID(seed string) string {
+	sum := sha256.Sum256([]byte(seed))
+	var b [16]byte
+	copy(b[:], sum[:16])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return formatUUID(b)
+}
+
+// randomUUID 生成 UUIDv4 文本（官方前端用的 crypto.randomUUID 同形态）。
+func randomUUID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		// 与 traceparent 同款退化：crypto/rand 不可用时给零值而不是 panic。
+		return "00000000-0000-4000-8000-000000000000"
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return formatUUID(b)
+}
+
+func formatUUID(b [16]byte) string {
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// applyChatAttribution 写官方客户端的归因头族。
+//
+// TurnId 刻意不发：官方客户端该头可缺（本机 chat-headers 日志里就没有），且网关
+// 没有「轮次」概念，编造一个值反而偏离客户端形态。
+func applyChatAttribution(req *http.Request, chatID, msgID string) {
+	req.Header.Set("ChatId", chatID)
+	req.Header.Set("MsgId", msgID)
+	req.Header.Set("InvokeOrigin", InvokeOriginUser)
+	req.Header.Set("X-Loomy-Request-Purpose", RequestPurposeChatMessage)
 }
 
 // do 发一次带鉴权的非流式请求。
@@ -174,7 +299,10 @@ func (c *Client) do(method, url string, a *auth.Auth, body []byte) (*http.Respon
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	applyAuth(req, a)
+	// 目录面/积分面官方只发 token：不带 Authorization / traceparent / loomy-version
+	//（Accept 是保留的无害头：官方目录面显式要求 application/json）。
+	req.Header.Set("Accept", "application/json")
+	applySessionAuth(req, a)
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return nil, nil, err
@@ -221,8 +349,10 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 	projected := projectEffort(body)
 	logReasoningOnce(body, projected)
 
-	// traceparent 在入口生成一次：同一次逻辑请求的多次尝试共用同一个链路标识（D8）。
+	// traceparent / ChatId / MsgId 在入口生成一次：同一次逻辑请求的多次尝试共用
+	// 同一组标识（D8；官方客户端重试同样复用）。
 	tp := traceparent()
+	chatID, msgID := chatIdentity(a, projected)
 	uid, model := "", modelOf(projected)
 	if a != nil {
 		uid = a.UID
@@ -233,7 +363,7 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 	attempts := 0
 	for {
 		attempts++
-		rc, status, respBody, err = c.chatStreamOnce(a, projected, tp)
+		rc, status, respBody, err = c.chatStreamOnce(a, projected, tp, chatID, msgID)
 		// 逐次独立判定：任何非重试结果（成功 / 429 / 4xx / 500 / 504）立即返回。
 		if !chatRetryable(status, err) || attempts >= chatMaxAttempts {
 			break
@@ -263,13 +393,14 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 //
 // projected 是**已投影**后的请求体：每次尝试都用同一个字节切片重建 reader，
 // 故不复用「已被消费过的 reader」。
-func (c *Client) chatStreamOnce(a *auth.Auth, projected []byte, tp string) (io.ReadCloser, int, []byte, error) {
+func (c *Client) chatStreamOnce(a *auth.Auth, projected []byte, tp, chatID, msgID string) (io.ReadCloser, int, []byte, error) {
 	req, err := http.NewRequest(http.MethodPost, c.baseURL()+EpChat, bytes.NewReader(projected))
 	if err != nil {
 		return nil, 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	applyAuthTrace(req, a, tp)
+	applyChatAttribution(req, chatID, msgID)
 	// 用无总超时的 client：长思考请求不受整请求上限约束（见 Client.StreamHTTP）。
 	resp, err := c.streamClient().Do(req)
 	if err != nil {

@@ -1014,7 +1014,7 @@ check("明细临期章 title 随口径变化（走 expiringLabel）",
 check("不再有写死的「今日到期（次日 00:00 失效算今日）」硬文案",
   !/今日到期（次日 00:00 失效算今日），选号时优先消耗/.test(raw));
 
-// ---- 场景 2.2：悬空 tool_call 修补开关（R173）----
+// ---- 场景 2.2：悬空 tool_call 修补开关（R179）----
 // 三条不变量：① 面板有开关；② 缺省按「开启」渲染（后端默认 true，前端若读成
 // false 会让用户在界面上"看到关闭"、实际后端在修补）；③ 保存走独立端点，且只在
 // 与 state 不同时提交（与思考链防癫同款口径，避免每次保存都白写一次配置）。
@@ -1718,6 +1718,84 @@ const regexOk = (re) => re.test(raw);
   T.renderSummary();
 }
 
+// ---- 场景 1.99：DeepAI Code 渠道接入面板（票 07）----
+// 这条渠道的四条账号入口、这个渠道独有的「出口」配置，是本票最容易半接线的两处：
+//   - 弹层里四个按钮只要有一个没绑处理函数，就是**死按钮**（本仓已发生 3 次）；
+//   - 代理栏若对所有渠道都显示，用户会在别的渠道上「配了但静默无效」（比不显示更坏）；
+//   - 积分标题必须跟后端下发的 credits_term 走（前端写死渠道名会在换术语时静默失真）。
+{
+  const html99 = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  const go99 = readFileSync(new URL("../internal/provider/provider.go", import.meta.url), "utf8");
+  const label99 = new Function("return (" + (raw.match(/const CH_LABEL = (\{[^}]*\});/) || [])[1] + ")")();
+  const class99 = new Function("return (" + (raw.match(/const CH_CLASS = (\{[^}]*\});/) || [])[1] + ")")();
+
+  // ① 显示名 / 短类名 / 展示序（R99 + R142：名字是排序键，改名即改序）
+  check("DeepAI Code 显示名与后端逐字一致", label99.deepai === "DeepAI Code" && /DeepAI:\s*"DeepAI Code"/.test(go99),
+    `js=${label99.deepai}`);
+  check("短类名进 CH_CLASS（缺则 chColor 回退 #6366f1，徽章与折线撞色）", class99.deepai === "deepai",
+    `class=${class99.deepai}`);
+  {
+    // 汇总条顺序必须是**派生**的：把 CH_LABEL 与派生的序按同一表达式重算一遍再比对位置，
+    // 免得「断言写在文档里、表达式早就改成手写数组」这条静默漂移。
+    const expr = (raw.match(/const CH_SUMMARY_ORDER = ([\s\S]*?);\n/) || [])[1] || "[]";
+    // 求值失败**不能**让整个脚本崩掉（results 在本块之后才统一打印，抛异常会让其余断言全部
+    // 静默消失）⇒ 兜成空数组，让下面的位置断言自己报红。
+    let order = [];
+    try {
+      order = new Function("CH_LABEL", "chLabel", `return (${expr});`)(label99, (k) => label99[k] || k);
+    } catch { order = []; }
+    const i = order.indexOf("deepai");
+    // 位置判据用**相邻渠道**而不是写死「在 doubao 之前」：豆包的中文显示名（`豆包`）
+    // 按字节序排在所有 ASCII 名之后，所以 deepai 的实际邻居是 codearts / gemini
+    // （spec §12.3-2 写的「在 Doubao 之前」是把显示名当成英文的笔误，按 R142 的规则算不出来）。
+    check("汇总条顺序由 CH_LABEL 派生且 deepai 落在 codearts 之后、gemini 之前（R142 字节序）",
+      i > 0 && order[i - 1] === "codearts" && order[i + 1] === "gemini", `i=${i}`);
+    check("CH_SUMMARY_ORDER 仍是派生（不得出现手写数组）", !/const CH_SUMMARY_ORDER = \[/.test(raw));
+  }
+
+  // ② 积分口径：有真实余额端点 ⇒ 不在「不适用」名单；真多账号池 ⇒ 不在虚拟账号名单
+  check("deepai **不在** NO_CREDITS_BUILTIN（有 /theos 余额端点，显示数字而非「不适用」）",
+    !/const NO_CREDITS_BUILTIN = new Set\(\[[^\]]*"deepai"/.test(raw));
+  check("deepai **不在** VIRTUAL_ACCOUNTS（真多账号池：可删/可停/可改名、默认可见）",
+    !/const VIRTUAL_ACCOUNTS = new Set\(\[[^\]]*"deepai/.test(raw));
+  check("deepai 在 NO_EXPLICIT_CHECKIN（无独立签到：/theos 的 nonce 回传是刷新副作用）",
+    /const NO_EXPLICIT_CHECKIN = new Set\(\[[^\]]*"deepai"/.test(raw) && /deepai: "随探针自动签到"/.test(raw));
+
+  // ③ 添加弹层：四段 + 一条共用出口输入，且**每个按钮都绑了处理函数**（防死按钮）
+  {
+    const sections = ["btnDeepAILogin", "btnDeepAICallbackSubmit", "btnDeepAIKeySubmit", "btnDeepAIImport"];
+    const allButtons = sections.every((id) => html99.includes(`id="${id}"`));
+    const allBound = sections.every((id) => new RegExp(`\\$\\("${id}"\\)\\.onclick = `).test(raw));
+    check("deepaiOverlay 四段（登录 / 粘贴回调 / 粘贴 Key / 导入）都在且按钮全部绑定",
+      allButtons && allBound, `buttons=${allButtons} bound=${allBound}`);
+    check("弹层有**一条共用**的出口输入（四条入口都吃它，不是每段各一个）",
+      (html99.match(/id="deepaiProxyInput"/g) || []).length === 1 &&
+      /function deepaiProxy\(\)/.test(raw));
+    // 出口必须真的被三个写入口/登录入口带上：只画输入框不算接线。
+    check("三条入口把出口带上（浏览器登录 / 粘贴 Key / 桌面导入）",
+      /await startLogin\("deepai", "", proxy\)/.test(raw) &&
+      /\{ api_key: key, proxy: deepaiProxy\(\) \}/.test(raw) &&
+      /\{ proxy: deepaiProxy\(\) \}/.test(raw));
+  }
+
+  // ④ 账号设置弹层：存在，且代理栏只对有出口语义的渠道显示
+  check("accountProxyOverlay 存在（改名弹层已升级为「账号设置」）",
+    html99.includes('id="accountProxyOverlay"') && !html99.includes('id="renameOverlay"'));
+  check("代理栏按渠道白名单显示（只有 Transport 真读 Proxy 的渠道才给填）",
+    /const PROXY_ACCT_CHANNELS = new Set\(\["deepai"\]\)/.test(raw) &&
+    /\$\("acctProxyRow"\)\.classList\.toggle\("hidden", !canProxy\)/.test(raw));
+  check("出口只在**真的改过**时才提交（只改显示名不该把已配的出口冲掉）",
+    /if \(proxy !== \(acctSetProxy0 \|\| ""\)\.trim\(\)\)/.test(raw) &&
+    /await api\("\/api\/account\/proxy"/.test(raw));
+
+  // ⑤ 积分标题读后端下发的术语：前端不得写死渠道术语
+  check("积分标题 / 卡片文案走 creditTermOf+creditTermWord（credits_term 是唯一真源）",
+    /const creditTermOf = \(a\) => \(a && a\.credits_term\) \|\| ""/.test(raw) &&
+    /\$\{creditTermWord\(creditTermOf\(detailAcct\)\)\}明细/.test(raw));
+  check("前端没有任何写死的渠道术语字面量（写死会让换术语时静默失真）",
+    !/["'`]Theos["'`]/.test(raw) && !/["'`]魔粒["'`]/.test(raw));
+}
+
 // ---- 输出 ----
 let failed = 0;
 for (const [name, pass, extra] of results) {
@@ -1846,6 +1924,59 @@ for (const [label, re] of uniq) {
   }
 }
 
+// ---- TeleAgent 浏览器登录（2026-11-30）----
+// 渠道从「只粘贴桌面端 X-Token」升级为「浏览器登录为主、粘贴为兜底」。
+// 这三处漏改不会报错：登录集合漏了会走粘贴层，startLogin 提前 return 会绕过 /api/login/start，
+// 兜底入口丢了则无浏览器环境完全不可用。
+{
+  const need = [
+    ["teleagent 在网页版登录集合里（否则 ⟳ 仍弹粘贴层）",
+      /WEB_LOGIN_CHANNELS = new Set\(\[[^\]]*"teleagent"/.test(raw)],
+    ["teleagent 不再在 startLogin 里提前 return promptLogin（否则不走浏览器登录）",
+      !/channel === "teleagent"\) return promptLogin/.test(raw)],
+    ["teleagent 登录分支主按钮是浏览器登录",
+      /channel === "teleagent"[\s\S]{0,1200}?textContent = "浏览器登录"/.test(raw)],
+    ["teleagent 保留粘贴桌面端 X-Token 兜底",
+      /altBtn\.textContent = "粘贴桌面端 X-Token"/.test(raw)],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+// ---- 账号页渠道显示/隐藏 + 账号设置（显示名 + 出口）（R174）----
+// 这套显隐与「不适用默认收起」（R103）是**正交**的两套，混在一起就会互相覆盖：
+// 渠道级隐藏只影响面板（后端路由/签到/额度刷新一律不受影响），无积分收起只按
+// credits_na 判；出口栏只对有出口语义的渠道渲染（其余渠道配了也静默无效，比不显示更坏）。
+{
+  const html174 = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  const need = [
+    ["工具栏有渠道显示面板入口 ⛭（缺则隐藏后无处恢复）",
+      html174.includes('id="btnShowHiddenChannels"') && html174.includes('id="hiddenChPanel"')],
+    ["渠道隐藏偏好只存 localStorage（不引入服务端配置概念）",
+      /HIDDEN_CH_KEY = "acct-hidden-channels"/.test(raw) && /localStorage\.setItem\(HIDDEN_CH_KEY/.test(raw)],
+    ["「隐藏整个添加账号面板」偏好同样只存 localStorage",
+      /localStorage\.getItem\(HIDE_ADD_PANEL_KEY\)/.test(raw) && /localStorage\.setItem\(HIDE_ADD_PANEL_KEY/.test(raw)],
+    ["添加按钮带 data-add-ch（按渠道隐藏按钮的唯一判据）",
+      raw.includes("data-add-ch") && /dataset\.addCh|getAttribute\("data-add-ch"\)/.test(raw)],
+    ["面板/按钮显隐只有一个开关点 applyAddAccountVisibility",
+      (raw.match(/function applyAddAccountVisibility/g) || []).length === 1],
+    ["汇总条保留「已隐藏 N 渠道」原位入口（不额外占工具栏一格）",
+      raw.includes("已隐藏") && raw.includes("renderHiddenChannelPicker")],
+    ["点已隐藏渠道 chip 打开显示设置而不是切筛选（否则筛到空列表无从恢复）",
+      /chip\.classList\.contains\("cs-hidden"\)[\s\S]{0,120}?toggleHiddenChannelPicker\(\)/.test(raw)],
+    ["出口栏按渠道白名单渲染（其余渠道不显示该栏，避免假配置）",
+      /proxyCapableKind|proxyRow|acctProxyRow/.test(raw)],
+    ["账号设置弹层同时含显示名与出口两栏",
+      html174.includes('id="acctProxyInput"') && html174.includes('id="acctProxyRow"')],
+    ["隐藏状态不参与后端判定（不写进 /api/config，只在前端过滤）",
+      !/acct-hidden-channels[\s\S]{0,200}\/api\/config/.test(raw)],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
+}
 // ---- fmtTokens 只能有一个定义 + Token 额度必须用可读单位（2026-10-17 冒烟发现）----
 // 背景：Token 计数面板新增了一个「万/亿」版 fmtTokens，与上游原有的「k/M」版**同名**，
 // 且后者在文件更靠后 ⇒ 静默覆盖。后果：Token 卡片把 94539300 显示成 `94539k`
@@ -2648,6 +2779,8 @@ for (const [label, re] of uniq) {
     /editCustomChannels\.push\(\{ name, base_url: url, api_key: key, models: \[\] \}\)[\s\S]{0,600}?openModelPick\(idx, "api"\)/.test(raw));
   check5("费率页上下文/能力措辞按来源区分（R119：手填/实测不冒充上游）",
     /CAP_SRC_TEXT/.test(raw) && raw.includes("面板手填值") && raw.includes("上游接口返回"));
+  check5("上下文来源单列 probe（边界探测不冒充接口返回，也不污染能力来源）",
+    /m\.context_source \|\| m\.cap_source/.test(raw) && raw.includes("上游实测探测值"));
   // R121：接入点规范化 + 端点定位。面板不得自己拼 /v1（只有上游能回答「哪个根是真的」），
   // 但必须把上游纠正后的根回写进配置，否则用户下次还得重粘一遍死地址。
   check5("渠道编辑器有「识别端点」入口并绑到 sniffFromEditor（R121）",

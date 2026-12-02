@@ -824,7 +824,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if h.ledger != nil {
 		h.ledger.TraceBody(rt.Kind.String(), clientModel, body)
 	}
-	// 悬空 tool_call 修补（repair_tool_pairing，R173）：上游断流会在客户端历史里留下
+	// 悬空 tool_call 修补（repair_tool_pairing，R179）：上游断流会在客户端历史里留下
 	// 「assistant 声明了 tool_calls 但没有对应 tool 结果」的残缺记录，此后每轮请求都被
 	// 上游整体拒收（workbuddy 11148），会话报废且换模型无效。
 	//

@@ -1,6 +1,6 @@
 package upstream
 
-// R173：悬空 tool_call 修补的全量用例（FIFO 顺序感知判据）。
+// R179：悬空 tool_call 修补的全量用例（FIFO 顺序感知判据）。
 //
 // 与 tool_pairing_test.go 的分工：那边锁死 repack/cleanup 两个兜底函数的语义，
 // 这里锁死 RepairToolPairing 这一份真源——server 层转发前与 PrepareBody 都只认它。

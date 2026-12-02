@@ -178,7 +178,10 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (io.ReadCloser, int, []by
 	}
 	model := modelOf(body)
 	sess := newSessionIDs()
-	out, berr := buildChatBody(body, model, sess.sessionID)
+	// R176：目录展示用归一化 id，但上游注册的是原样 id（带日期后缀），
+	// 出站前回写（动态目录映射优先，静态兑底）。
+	outModel := c.UpstreamModel(model)
+	out, berr := buildChatBody(body, outModel, sess.sessionID)
 	if berr != nil {
 		return nil, http.StatusBadRequest, badParamsBody(berr), nil
 	}
