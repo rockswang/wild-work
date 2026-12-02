@@ -1874,15 +1874,21 @@ function renderFees(fees) {
   };
 
   // 上下文标记：模型 ID 后的 (1M)/(180K) 小字标。
-  // has_context = 上游接口真实返回 / 本工具手工实测 / 用户在面板手填（R119）。
+  // has_context = 上游接口 / 上游边界探测 / 本工具实测 / 用户在面板手填（R119）。
   // tooltip 必须如实标出来源——不把实测/手填冒充成上游官方值，
   // 同时也不埋没它（cline 这类渠道上游根本不返回上下文，只能靠实测）。
-  const CAP_SRC_TEXT = { api: "上游接口返回", measured: "本工具实测值（仅供参考，非上游官方声明）", user: "面板手填值（非上游声明）" };
+  const CAP_SRC_TEXT = {
+    api: "上游接口返回",
+    probe: "上游实测探测值（非官方声明）",
+    measured: "本工具实测值（仅供参考，非上游官方声明）",
+    user: "面板手填值（非上游声明）",
+  };
   const ctxTag = (m) => {
     if (!m || !m.has_context || !m.context_window) return "";
-    // cap_source 优先（后端统一口径）；老后端无该字段时退回 hand_measured 二选一
-    const srcKey = m.cap_source || (m.hand_measured ? "measured" : "api");
+    // context_source 优先（上下文来源可能与能力来源不同）；老后端无该字段时退回旧口径
+    const srcKey = m.context_source || m.cap_source || (m.hand_measured ? "measured" : "api");
     const src = CAP_SRC_TEXT[srcKey] || CAP_SRC_TEXT.api;
+    // api 之外（边界探测/实测/手填）都带 *，并用警示色；具体来源写进 title。
     const hand = srcKey === "api" ? "" : "*";
     return ` <span class="ctx-tag${hand ? " hand" : ""}" title="上下文窗口：${fmtTokensCompact(m.context_window)} tokens（${src}）">(${fmtTokensCompact(m.context_window)}${hand})</span>`;
   };
@@ -1916,7 +1922,7 @@ function renderFees(fees) {
   // 模型 id 的 tooltip：能拿到上下文则按来源展示，否则明确说未知
   const modelTip = (m) => {
     const parts = [`模型：${m.model}`];
-    const srcKey = m.cap_source || (m.hand_measured ? "measured" : "api");
+    const srcKey = m.context_source || m.cap_source || (m.hand_measured ? "measured" : "api");
     if (m.has_context && m.context_window) {
       const src = srcKey === "api" ? "" : `（${CAP_SRC_TEXT[srcKey]}）`;
       parts.push(`上下文窗口：${fmtTokensCompact(m.context_window)}${src}`);

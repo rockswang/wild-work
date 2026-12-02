@@ -684,7 +684,7 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
   font-variant-numeric: tabular-nums; cursor: help;
 }
 .fees code + .ctx-tag { vertical-align: baseline; }
-/* 本工具实测值（带 *）：用警示色区分，避免与上游官方声明混淆 */
+/* 非接口直出值（边界探测/本工具实测/手填，带 *）：用警示色区分，避免与接口返回值混淆 */
 .fees .ctx-tag.hand { color: var(--warn); border-bottom: 1px dotted var(--warn); }
 
 /* 思考档位标记（issue #96）：模型 ID 后的 [low·high·max] 小字标 */

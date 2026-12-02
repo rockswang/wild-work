@@ -382,6 +382,35 @@ func TestBuildFeesChannelsHandMeasured(t *testing.T) {
 	}
 }
 
+// TestBuildFeesChannelsProbe：上游边界探测值也要能展示，
+// 但来源必须单独标成 probe，不能冒充接口返回（ContextFromAPI）。
+func TestBuildFeesChannelsProbe(t *testing.T) {
+	models := map[provider.Kind][]provider.ModelInfo{
+		provider.TeleAgent: {
+			{ID: "chat-pro", ContextWindow: 1_000_000, MaxTokens: 393_216, ContextFromProbe: true},
+			{ID: "chat-unknown", ContextWindow: 1_000_000}, // 没标来源，不得展示
+		},
+	}
+	got := buildFeesChannels(models, nil, []provider.Kind{provider.TeleAgent})
+	if len(got) != 1 {
+		t.Fatalf("want 1 channel, got %d", len(got))
+	}
+	byID := map[string]feesModelRow{}
+	for _, r := range got[0].Models {
+		byID[r.Model] = r
+	}
+	pro := byID["chat-pro"]
+	if !pro.HasContext || pro.ContextWindow != 1_000_000 || pro.MaxTokens != 393_216 {
+		t.Errorf("探测容量应可展示：%+v", pro)
+	}
+	if pro.ContextSource != "probe" || pro.CapSource != "" {
+		t.Errorf("上下文来源应单列 probe，不得污染能力来源：%+v", pro)
+	}
+	if unk := byID["chat-unknown"]; unk.HasContext || unk.ContextSource != "" {
+		t.Errorf("无来源标记的容量不得展示：%+v", unk)
+	}
+}
+
 func TestBuildFeesChannelsNoPricing(t *testing.T) {
 	models := map[provider.Kind][]provider.ModelInfo{
 		provider.TraeWork: {{ID: "glm-5.2"}, {ID: "kimi-k2.7"}},
