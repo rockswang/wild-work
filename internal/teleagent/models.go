@@ -41,12 +41,49 @@ type modelOption struct {
 	} `json:"capabilities"`
 }
 
+// 2026-12-01 用户另一窗口实测（单账号探针，非本机重复压测）：
+//   - 三个 chat-* 的 prompt 85,375 均通过，400K 声明明显小于真实窗口；
+//   - chat-pro / chat-flagship 的 max_tokens 393,217 被接受，取 384K 边界 393,216；
+//   - chat-flash 的 max_tokens 131,072 是硬上限（131,073 被拒 1210）；
+//   - xing4.1-preview 未压测，沿用官方声明 1M / 128K。
+//
+// `/api/v1/model-options` 不下发 context/output，所以这里写死探测值，
+// 并用 ContextFromProbe 标记来源（不冒充本次接口返回，也不冒充面板手填）。
+// max output 取「API 实测可接受值」，不取模型侧理论值（如 chat-pro 的 ~944K）：
+// 宁可少报，避免客户端按理论值请求后被上游截断/拒绝。
+type modelCaps struct {
+	contextWindow int64
+	maxTokens     int64
+}
+
+var probedCaps = map[string]modelCaps{
+	"chat-pro":        {1_000_000, 393_216},
+	"chat-flagship":   {1_000_000, 393_216},
+	"chat-flash":      {1_000_000, 131_072},
+	"xing4.1-preview": {1_024_000, 128_000},
+}
+
+func withProbedCaps(mi provider.ModelInfo) provider.ModelInfo {
+	if mi.ContextWindow != 0 || mi.MaxTokens != 0 {
+		return mi
+	}
+	caps, ok := probedCaps[mi.ID]
+	if !ok {
+		return mi
+	}
+	mi.ContextWindow = caps.contextWindow
+	mi.MaxTokens = caps.maxTokens
+	mi.ContextFromProbe = true
+	return mi
+}
+
 // 三个静态兜底模型：动态目录拉不到时仍能路由（R42 的「静态 ∪ 动态」并集）。
-// 名称/倍率来自 2026-11-30 实测 `/api/v1/model-options`（证据层级=实测）。
+// 名称/倍率来自 2026-11-30 实测 `/api/v1/model-options`（证据层级=实测）；
+// 上下文/最大输出来自 2026-12-01 边界探测（见 probedCaps 注释）。
 var staticModels = []provider.ModelInfo{
-	{ID: "chat-pro", Name: "智能"},
-	{ID: "chat-flagship", Name: "旗舰"},
-	{ID: "chat-flash", Name: "极速"},
+	withProbedCaps(provider.ModelInfo{ID: "chat-pro", Name: "智能"}),
+	withProbedCaps(provider.ModelInfo{ID: "chat-flagship", Name: "旗舰"}),
+	withProbedCaps(provider.ModelInfo{ID: "chat-flash", Name: "极速"}),
 }
 
 // StaticModels 返回静态兜底目录（每次返回副本，调用方不得改动共享表）。
@@ -117,11 +154,11 @@ func (c *Client) catalog(a *auth.Auth) ([]provider.ModelInfo, []provider.ModelPr
 		if cat := strings.TrimSpace(o.CategoryName); cat != "" {
 			name += "（" + cat + "）"
 		}
-		infos = append(infos, provider.ModelInfo{
+		infos = append(infos, withProbedCaps(provider.ModelInfo{
 			ID:             o.Model,
 			Name:           name,
 			SupportsImages: o.Capabilities.Input.Image,
-		})
+		}))
 		mult := float64(o.PointsMultiplier)
 		note := strings.TrimSpace(o.Description)
 		if note == "" {

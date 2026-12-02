@@ -5814,14 +5814,19 @@ type feesModelRow struct {
 	// Color 为促销标签颜色（形如 "#FF0000"），无则空。
 	Color string `json:"color,omitempty"`
 	// HasContext 标记该模型的上下文窗口/最大输出是否可展示：
-	// 上游接口真实返回（ContextFromAPI）或本工具手工实测（HandMeasured）均置 true。
-	// false 表示无可靠数据（硬编码估算或上游不返回且未实测），前端提示「未知」而非展示数字。
+	// 上游接口真实返回（ContextFromAPI）、上游边界探测（ContextFromProbe）、
+	// 本工具手工实测（HandMeasured）或用户面板手填（ContextFromUser）均置 true。
+	// false 表示无可靠来源（无来源的硬编码估算，或上游不返回且未实测/手填），
+	// 前端提示「未知」而非展示数字。
 	HasContext    bool  `json:"has_context"`
 	ContextWindow int64 `json:"context_window,omitempty"`
 	MaxTokens     int64 `json:"max_tokens,omitempty"`
 	// HandMeasured 标记上述上下文值是**本工具实测**（非上游声明），前端据此加「实测」标注。
 	HandMeasured bool `json:"hand_measured,omitempty"`
-	// CapSource 能力/上下文数据的来源，供前端逐行如实标注（R119）：
+	// ContextSource 单独标注上下文来源（api/probe/measured/user，空=未知）。
+	// 与 CapSource 分开：同一模型可能能力来自接口、上下文来自边界探测。
+	ContextSource string `json:"context_source,omitempty"`
+	// CapSource 能力数据的来源，供前端逐行如实标注（R119）：
 	// "api"=上游声明、"measured"=本工具实测、"user"=面板手填、""=未声明（前端显「未探测」）。
 	// 只影响展示文案，不影响路由；与自定义渠道配置里的 cap_source 同源。
 	CapSource string `json:"cap_source,omitempty"`
@@ -5894,12 +5899,13 @@ func buildFeesChannels(modelsByKind map[provider.Kind][]provider.ModelInfo,
 				ID:            provider.PublicModelID(k, mi.ID),
 				ContextWindow: mi.ContextWindow,
 				MaxTokens:     mi.MaxTokens,
-				// 仅上游接口返回的上下文可信；硬编码估算值不展示数字。
-				// 上游声明（API）或本工具手工实测均视为「有上下文可展示」；
-				// 前端据 hand_measured 区分并加「实测」标注，不把实测冒充成官方值。
-				HasContext:   mi.ContextFromAPI || mi.HandMeasured || mi.ContextFromUser,
-				HandMeasured: mi.HandMeasured,
-				CapSource:    capSourceOf(mi),
+				// 仅可追溯来源的上下文才展示数字：上游接口、上游边界探测、
+				// 本工具实测或用户手填。没有来源标记的硬编码估值不展示。
+				// 前端据 context_source 如实标注，不把探测/实测/手填冒充成接口返回值。
+				HasContext:    mi.ContextFromAPI || mi.ContextFromProbe || mi.HandMeasured || mi.ContextFromUser,
+				HandMeasured:  mi.HandMeasured,
+				ContextSource: contextSourceOf(mi),
+				CapSource:     capSourceOf(mi),
 				// 能力标记与 /v1/models 同源，保证 UI 图标与接口声明一致。
 				SupportsImages:    mi.SupportsImages,
 				SupportsReasoning: mi.SupportsReasoning,
@@ -5987,6 +5993,22 @@ func (a *App) FeesInfo() map[string]any {
 		result["error"] = errMsg
 	}
 	return result
+}
+
+// contextSourceOf 把上下文来源单独归成字符串，给面板如实标注（R119/R49）。
+// 优先级 api > probe > measured > user：同时置位时以最权威的为准。
+func contextSourceOf(mi provider.ModelInfo) string {
+	switch {
+	case mi.ContextFromAPI:
+		return "api"
+	case mi.ContextFromProbe:
+		return "probe"
+	case mi.HandMeasured:
+		return "measured"
+	case mi.ContextFromUser:
+		return "user"
+	}
+	return ""
 }
 
 // capSourceOf 把 ModelInfo 的三个互斥来源位归成一个字符串，给面板逐行标注（R119）。

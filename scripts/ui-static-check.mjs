@@ -2733,6 +2733,8 @@ for (const [label, re] of uniq) {
     /editCustomChannels\.push\(\{ name, base_url: url, api_key: key, models: \[\] \}\)[\s\S]{0,600}?openModelPick\(idx, "api"\)/.test(raw));
   check5("费率页上下文/能力措辞按来源区分（R119：手填/实测不冒充上游）",
     /CAP_SRC_TEXT/.test(raw) && raw.includes("面板手填值") && raw.includes("上游接口返回"));
+  check5("上下文来源单列 probe（边界探测不冒充接口返回，也不污染能力来源）",
+    /m\.context_source \|\| m\.cap_source/.test(raw) && raw.includes("上游实测探测值"));
   // R121：接入点规范化 + 端点定位。面板不得自己拼 /v1（只有上游能回答「哪个根是真的」），
   // 但必须把上游纠正后的根回写进配置，否则用户下次还得重粘一遍死地址。
   check5("渠道编辑器有「识别端点」入口并绑到 sniffFromEditor（R121）",

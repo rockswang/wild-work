@@ -115,6 +115,12 @@ func TestModelsDynamicUnionAndPricing(t *testing.T) {
 	if len(models) != 3 || models[2].ID != "chat-vision" || !models[2].SupportsImages {
 		t.Fatalf("unexpected dynamic models: %+v", models)
 	}
+	if models[0].ContextWindow != 1_000_000 || models[0].MaxTokens != 393_216 || !models[0].ContextFromProbe {
+		t.Fatalf("chat-pro 应补上探测容量（1M/393216，probe 来源）: %+v", models[0])
+	}
+	if models[2].ContextWindow != 0 || models[2].MaxTokens != 0 || models[2].ContextFromProbe {
+		t.Fatalf("未知模型不得编造容量: %+v", models[2])
+	}
 	if !c.knownModel("chat-vision") || !c.knownModel("chat-pro") {
 		t.Fatal("knownModel must include dynamic + static")
 	}
@@ -178,6 +184,41 @@ func TestCheckinAlreadyCompletedDoesNotClaim(t *testing.T) {
 	}
 	if rep.Status != "already_claimed" || calls != 0 {
 		t.Fatalf("completed must not claim: %+v calls=%d", rep, calls)
+	}
+}
+
+func TestStaticModelsCarryProbedCaps(t *testing.T) {
+	want := map[string]modelCaps{
+		"chat-pro":      {1_000_000, 393_216},
+		"chat-flagship": {1_000_000, 393_216},
+		"chat-flash":    {1_000_000, 131_072},
+	}
+	models := StaticModels()
+	if len(models) != 3 {
+		t.Fatalf("want 3 static models, got %d", len(models))
+	}
+	for _, m := range models {
+		w := want[m.ID]
+		if m.ContextWindow != w.contextWindow || m.MaxTokens != w.maxTokens || !m.ContextFromProbe {
+			t.Fatalf("%s 静态兜底应带探测容量 %+v: %+v", m.ID, w, m)
+		}
+	}
+	// 返回副本：调用方改动不得污染共享表。
+	models[0].ContextWindow = 1
+	if got := StaticModels()[0].ContextWindow; got != 1_000_000 {
+		t.Fatalf("StaticModels 必须返回副本，got %d", got)
+	}
+}
+
+func TestProbedCapsCoverXingWhenDynamic(t *testing.T) {
+	got := withProbedCaps(provider.ModelInfo{ID: "xing4.1-preview", Name: "xing4.1-preview"})
+	if got.ContextWindow != 1_024_000 || got.MaxTokens != 128_000 || !got.ContextFromProbe {
+		t.Fatalf("xing 出现在动态目录时应补 1M/128K，且不改静态白名单: %+v", got)
+	}
+	for _, m := range StaticModels() {
+		if m.ID == "xing4.1-preview" {
+			t.Fatal("xing 未证实可路由，不得进静态兜底表")
+		}
 	}
 }
 

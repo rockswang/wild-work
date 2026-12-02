@@ -485,6 +485,11 @@ type ModelInfo struct {
 	// false 表示是硬编码估算/占位（如渠道不返回该字段），
 	// 消费方（面板/API）不应把估值当作真实容量展示。
 	ContextFromAPI bool
+	// ContextFromProbe 标记 ContextWindow/MaxTokens 来自**上游实测探测**
+	// （例如用真实请求测 prompt/max_tokens 边界；TeleAgent 的 1M/393K/131K 即此类）。
+	// 它不是本次接口下发，也不是官方目录声明或面板手填；单独一位是为了让面板如实标注
+	// 「探测值」，不冒充成接口返回值。与 ContextFromAPI 互斥，同置时以 API 为准。
+	ContextFromProbe bool
 	// HandMeasured 标记 ContextWindow/能力字段是**本工具手工实测**得出的（非上游下发、
 	// 也非拍脑袋估算）。首例：cline 的 `measuredCaps` —— 上游 recommended-models
 	// 完全不返回上下文/能力字段，只能逐个实测（三暗号回忆验证排除静默截断）。
@@ -493,12 +498,12 @@ type ModelInfo struct {
 	// 为什么单独一个标志而不是直接置 ContextFromAPI=true：口径不同——
 	// 实测值不是「上游声明」，面板展示时必须能如实标注来源（否则就是把实测
 	// 冒充成官方值，违反 R46/issue #40 的「不把缺失信息当成确定结论」原则）。
-	// 消费方约定：has_context = ContextFromAPI || HandMeasured || ContextFromUser。
+	// 消费方约定：has_context = ContextFromAPI || ContextFromProbe || HandMeasured || ContextFromUser。
 	HandMeasured bool
 	// ContextFromUser 标记上下文/能力字段是**用户在面板手填**的（自定义渠道专用）：
 	// 既不是上游声明，也不是本工具实测，但同样是「有人对它负责」的确定值，
 	// 所以也要能展示（否则用户填了上下文却永远显示「未知」，等于白填）。
-	// 三者互斥，来源不同只为面板如实标注，不参与任何路由/容量计算。
+	// 四者互斥，来源不同只为面板如实标注，不参与任何路由/容量计算。
 	ContextFromUser bool
 	// 以下能力字段均为「已确认为 true」才置 true；数据缺失时保持 false（未知）。
 	// 未知与「明确不支持」在语义上不同，但对消费方（/v1/models 声明、UI 图标）
