@@ -1,6 +1,6 @@
 package config
 
-// R173：repair_tool_pairing 的配置语义。
+// R179：repair_tool_pairing 的配置语义。
 //
 // 三个必须锁死的点：
 //   - 老配置（没有该字段）⇒ 默认开启（与 Default() 一致，不因升级而静默关闭）；

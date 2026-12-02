@@ -298,10 +298,12 @@ func TestChatRetryReusesTraceparentAndAuth(t *testing.T) {
 	fastChatRetry(t)
 	const tok = "tok-abc"
 	var mu sync.Mutex
-	var tps []string
+	var tps, msgIDs, chatIDs []string
 	c := newChatStub(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		tps = append(tps, r.Header.Get("traceparent"))
+		msgIDs = append(msgIDs, r.Header.Get("MsgId"))
+		chatIDs = append(chatIDs, r.Header.Get("ChatId"))
 		n := len(tps)
 		mu.Unlock()
 		if got := r.Header.Get("Authorization"); got != "Bearer "+tok {
@@ -333,6 +335,13 @@ func TestChatRetryReusesTraceparentAndAuth(t *testing.T) {
 		}
 		if tp != tps[0] {
 			t.Fatalf("第 %d 次尝试的 traceparent = %q, want 与首次相同 %q", i+1, tp, tps[0])
+		}
+		// 归因头同生命周期：重试是同一次逻辑请求，ChatId / MsgId 不得每试换一个。
+		if msgIDs[i] == "" || msgIDs[i] != msgIDs[0] {
+			t.Fatalf("第 %d 次尝试的 MsgId = %q, want 与首次相同 %q", i+1, msgIDs[i], msgIDs[0])
+		}
+		if chatIDs[i] == "" || chatIDs[i] != chatIDs[0] {
+			t.Fatalf("第 %d 次尝试的 ChatId = %q, want 与首次相同 %q", i+1, chatIDs[i], chatIDs[0])
 		}
 	}
 }

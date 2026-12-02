@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,12 +27,14 @@ import (
 	"wild-work/internal/comate"
 	"wild-work/internal/config"
 	"wild-work/internal/custom"
+	"wild-work/internal/deepai"
 	"wild-work/internal/doubao"
 	"wild-work/internal/ledger"
 	"wild-work/internal/lingxi"
 	"wild-work/internal/login"
 	logincodearts "wild-work/internal/login_codearts"
 	"wild-work/internal/login_comate"
+	logindeepai "wild-work/internal/login_deepai"
 	logindoubao "wild-work/internal/login_doubao"
 	logingemini "wild-work/internal/login_gemini"
 	"wild-work/internal/login_glm"
@@ -44,6 +47,7 @@ import (
 	loginqodercom "wild-work/internal/login_qodercom"
 	loginqwenwork "wild-work/internal/login_qwenwork"
 	loginraccoon "wild-work/internal/login_raccoon"
+	loginteleagent "wild-work/internal/login_teleagent"
 	logintrae "wild-work/internal/login_trae"
 	"wild-work/internal/login_wbai"
 	loginzcode "wild-work/internal/login_zcode"
@@ -67,7 +71,7 @@ import (
 )
 
 // Version 版本号。
-const Version = "2.14.1"
+const Version = "2.15.0"
 
 const (
 	loginTimeout   = 5 * time.Minute
@@ -128,6 +132,9 @@ type App struct {
 	// 上游不提供稳定身份字段的渠道（当前是 CodeArts）靠它区分「同一账号重新登录」与
 	// 「新增第二个账号」——否则方案 B 的复用逻辑会把第二个账号覆盖到第一条上（用户实测报告）。
 	loginLabel string
+	// loginProxy 用户在登录弹窗里填的「出口 / 代理」（可选，仅 deepai 使用）。
+	// 登录那一刻账号还不存在，出口只能先存这里、等凭据换回来再随账号落盘（票 06）。
+	loginProxy string
 	// loginBackendOpened 本次登录的授权页是否已由本工具（无痕窗口）拉起。
 	// 前端据此**不再** window.open —— 否则会在日常浏览器里再开一个带登录态的标签页，
 	// 无痕的努力就白费了（授权页照样会复用已登录的华为云账号）。
@@ -531,6 +538,11 @@ func (a *App) creditsUnit(group string) string {
 func (a *App) creditsTerm(group string) string {
 	if group == provider.ModelScope.String() || group == provider.ModelScopeAI.String() {
 		return "魔粒"
+	}
+	// DeepAI Code 站内把额度叫「Theos」（付费模型按次扣）。计量口径仍是积分
+	// （credits_unit 保持空串 ⇒ 仍进积分合计与折线图），只换显示术语。
+	if group == provider.DeepAI.String() {
+		return ""
 	}
 	return ""
 }
@@ -950,6 +962,17 @@ func init() {
 		pollTimeout: loginlingxi.PollTimeout,
 	}
 
+	// DeepAI Code：桌面端式 PKCE 回环登录（spec §8.1）。回调写死
+	// `http://127.0.0.1:<port>/auth-callback` ⇒ 浏览器与网关不同机时走「粘贴回调地址」，
+	// 故同时登记进 manualCallbackKind；回环绑不上也只降级、不置终态（R120）。
+	// openIncognito=false：复用日常浏览器会话正是「同一账号重登」的期望行为。
+	loginFlows[provider.DeepAI] = &loginFlow{
+		Start:       logindeepai.Start,
+		Poll:        wrapPoll(logindeepai.Poll, logindeepai.ErrPending, func(a *App, r logindeepai.Result) error { return a.completeDeepAILogin(r) }),
+		Shutdown:    logindeepai.Shutdown,
+		pollTimeout: logindeepai.FlowTTL,
+	}
+
 	// —— 不通过本表发起的渠道（改造前 A 表的四种语义，现统一为说明文字）——
 	loginFlows[provider.MonkeyCode] = &loginFlow{
 		noFlowReason: "MonkeyCode 渠道无需登录：请在面板点「从本机客户端导入」（复用本机已登录的官方客户端凭据）",
@@ -980,6 +1003,16 @@ func init() {
 	loginFlows[provider.ChatGPT] = &loginFlow{
 		noFlowReason: "ChatGPT 无浏览器登录流程：凭据需从浏览器登录后粘贴（「＋ ChatGPT Web」入口，导入见后续），" +
 			"本工具不代登录；本渠道必须配置代理才能连通上游",
+	}
+	// TeleAgent：主入口是官方网页登录（CDP 捕获 operationToken），粘贴桌面端
+	// X-Token 保留为无桌面/浏览器异常时的兜底（见 internal/login_teleagent）。
+	// 签名协议见 internal/teleagent；登录包只捕获 token，身份校验与落盘在 App 层。
+	loginFlows[provider.TeleAgent] = &loginFlow{
+		Start:    loginteleagent.Start,
+		Poll:     wrapPoll(loginteleagent.Poll, loginteleagent.ErrPending, func(a *App, r loginteleagent.Result) error { return a.completeTeleAgentLogin(r) }),
+		Shutdown: loginteleagent.Shutdown,
+		// 网页登录允许用户慢慢完成（10m），比通用 5m 长；App 轮询上限必须同步。
+		pollTimeout: loginteleagent.PollTimeout,
 	}
 
 	// 自检：每条记录必须恰好表达一种「发起方式」，防止将来加渠道时漏填。
@@ -1068,14 +1101,16 @@ func (a *App) needsPollFor(kind string) bool {
 //   - TraeWork：回调写死 `http://127.0.0.1:<随机端口>/authorize`，且监听只有 5 分钟寿命，
 //     局域网/超时场景下凭证都到不了网关（见 internal/login_trae，issue #98）；
 //   - QwenWork：PKCE(Hydra) 回环回调（`/callback`），redirect_uri 白名单制不可改（R104 前置）；
-//   - Gemini：installed-app 政策限 redirect host 为 localhost（不可改，见 internal/login_gemini）。
+//   - Gemini：installed-app 政策限 redirect host 为 localhost（不可改，见 internal/login_gemini）；
+//   - DeepAI Code：上游只按 `port` 参数把浏览器跳回 `http://127.0.0.1:<port>/auth-callback`
+//     （见 internal/login_deepai），远程 dashboard / 无 GUI 服务器只能靠粘贴回调。
 //
 // 其余渠道的回调**不是**这种形状：有的由网关侧轮询/捕获（glm、小浣熊、OfficeAce），
 // 有的是本机引导页（Loomy），有的是纯服务端轮询无回调环节（workbuddy/qoder/zcode/minimax 系），
 // 不接受也不知道怎么消费用户粘回来的 URL，故一律为 false。
 func manualCallbackKind(kind provider.Kind) bool {
 	switch kind {
-	case provider.CodeArts, provider.LobsterAI, provider.TraeWork, provider.Gemini:
+	case provider.CodeArts, provider.LobsterAI, provider.TraeWork, provider.Gemini, provider.DeepAI:
 		return true
 	}
 	return false
@@ -1802,6 +1837,254 @@ func (a *App) SubmitClineKey(apiKey string) (string, string, error) {
 	a.reloadAccounts()
 	a.afterAccountAdded(provider.Cline)
 	return res.UID, warn, nil
+}
+
+// SubmitDeepAIKey 提交用户粘贴的 API Key：零费用校验 → 落盘 → 重载账号池。
+//
+// 校验只调 `GET /deepai_code/models`（带 Key 即 200、不改变上游任何状态）——
+// 对话要花 Theos、`/theos` 会推进签到环，都不能当校验用。
+//
+// uid 由 Key 派生（`dai-` + sha256 前 16 位）：/models 与 /theos 都不回传身份字段，
+// Key 本身是唯一稳定标识（同账号重登换 Key 这种情况未实证，见 spec §15）。
+// 机器指纹在落盘前生成：上游按它发放每日免费额度，缺了会让该号退化成「只能烧付费额度」。
+//
+// 同账号检测：同一枚 Key 重复添加不增加额度（免费额度按机器/账号发），提示用户换号；
+// 但**不覆盖**用户手工改过的昵称（R137 同款纪律：重贴凭据不得冲掉展示名）。
+func (a *App) SubmitDeepAIKey(apiKey, proxy string) (string, string, error) {
+	return a.persistDeepAIAccount(apiKey, "", proxy, false)
+}
+
+// persistDeepAIAccount 三个入口（粘贴 Key / 浏览器登录 / 桌面导入）**唯一**的落盘通道。
+//
+// 为什么必须同一条：三者产出的都是「一枚 API Key + 可选 username」，而**账号身份**
+// 决定文件归属——同一账号必须落同一个 `deepai-<uid>.json`，否则重登换 Key 会变成
+// 「重复号 + 每日额度被拆半」（spec §8.5）。各写一份必然漂移。
+//
+// uid 口径：
+//   - username 已知且已有同 username 的账号 ⇒ **复用它的 uid**（重登换 Key = 覆盖自己那条）；
+//   - 否则用 Key 派生（`dai-` + sha256 前 16 位）。
+//
+// 保留项：已有文件的昵称（用户可能改过，R137 同款纪律）、机器指纹（换指纹等于换免费额度
+// 身份，不能因为重贴凭据就重置）。Extra 里的 username/is_pro 随本次结果更新。
+func (a *App) persistDeepAIAccount(apiKey, username, proxy string, isPro bool) (string, string, error) {
+	key := deepai.NormalizeKey(apiKey)
+	if key == "" {
+		return "", "", errors.New("API Key 不能为空")
+	}
+	// 代理串在**落盘前**规整 + 校验：写坏了的出口一旦入库，该账号每次请求都会失败，
+	// 而用户只会看到「对话 502」。这里当场报错并说明形态。
+	proxyURL, perr := deepai.NormalizeProxy(proxy)
+	if perr != nil {
+		return "", "", fmt.Errorf("代理配置有误：%w", perr)
+	}
+	proxyStr := ""
+	if proxyURL != nil {
+		proxyStr = proxyURL.String()
+	}
+	username = strings.TrimSpace(username)
+	// 优先复用已装配的渠道 client（含 upstream.timeout_seconds 的接线与将来的出口配置）；
+	// 未装配时退回默认 client，保证「面板可加号」不依赖 runtimes 注册顺序。
+	client := deepai.New()
+	if rt := a.runtime(provider.DeepAI); rt != nil {
+		if c, ok := rt.Upstream.(*deepai.Client); ok && c != nil {
+			client = c
+		}
+	}
+	uid, err := client.ValidateKey(context.Background(), key)
+	if err != nil {
+		return "", "", err
+	}
+
+	existing, _ := auth.LoadDeepAIDir(a.cfg.AuthDir)
+	// ① 先定 uid：同 username 的旧条目 ⇒ 复用它的 uid（重登换 Key = 覆盖自己那条）。
+	for _, e := range existing {
+		if username != "" && e.UID != "" && strings.EqualFold(e.Extra[deepai.ExtraUsername], username) {
+			if e.UID != uid {
+				log.Printf("deepai 重登换 Key：username 相同，覆盖已有账号 uid=%s", e.UID)
+			}
+			uid = e.UID
+			break
+		}
+	}
+	// ② 再收既有信息：昵称 / 机器指纹 / 其它 Extra（票 06 的代理配置），
+	//    并判「同一枚 Key 再贴一次」（重复添加不增加额度，但允许）。
+	var prevNick, prevMachine string
+	extra := map[string]string{}
+	warn := ""
+	for _, e := range existing {
+		if e.UID == uid {
+			prevNick, prevMachine = e.Nickname, e.MachineID
+			for k, v := range e.Extra {
+				if k == deepai.ExtraUsername || k == deepai.ExtraIsPro {
+					continue
+				}
+				extra[k] = v
+			}
+			if e.AccessTokenValue() == key {
+				warn = "这枚 API Key 与已添加的账号 " + e.UID + " 相同（免费额度按账号/机器发放），" +
+					"重复添加不会增加可用额度。请改用另一个 DeepAI 账号。"
+			}
+		}
+	}
+
+	_ = os.MkdirAll(a.cfg.AuthDir, 0o755)
+	nick := strings.TrimSpace(prevNick)
+	if nick == "" {
+		// 没有身份端点可查：username 优先，其次用 uid 尾号（用户可在面板改名）。
+		if username != "" {
+			nick = username
+		} else {
+			nick = "DeepAI " + uid[len(uid)-4:]
+		}
+	}
+	machine := prevMachine
+	if machine == "" {
+		machine = deepai.NewUUID()
+	}
+	if username != "" {
+		extra[deepai.ExtraUsername] = username
+	}
+	if isPro {
+		extra[deepai.ExtraIsPro] = "true"
+	}
+	prevProxy := ""
+	for _, e := range existing {
+		if e.UID == uid {
+			prevProxy = e.Proxy
+		}
+	}
+	if proxyStr == "" {
+		// 本次没填代理 ⇒ 沿用该账号已配的出口（重贴凭据/桌面导入不该把代理冲掉）。
+		proxyStr = prevProxy
+	}
+	ca := &auth.Auth{
+		Kind:        provider.DeepAI.String(),
+		UID:         uid,
+		Nickname:    nick,
+		AccessToken: key,
+		Proxy:       proxyStr,
+		// Key 无过期概念：ExpiresAt 必须远期，0 会让 NeedsRefresh 恒真（不变量 21 同款陷阱）
+		ExpiresAt: deepai.FarFutureExpiry(),
+		MachineID: machine,
+		Extra:     extra,
+		FilePath:  filepath.Join(a.cfg.AuthDir, "deepai-"+uid+".json"),
+	}
+	// 同一账号只允许一个文件：用户名映射可能让 uid 变化（历史文件按 Key 派生），
+	// 落盘前把指向同一 Key/username 的**其它** deepai 文件清掉，避免留下孤儿条目。
+	for _, e := range existing {
+		if e.UID == uid || e.FilePath == "" {
+			continue
+		}
+		sameKey := e.AccessTokenValue() == key
+		sameUser := username != "" && strings.EqualFold(e.Extra[deepai.ExtraUsername], username)
+		if sameKey || sameUser {
+			if rmErr := os.Remove(e.FilePath); rmErr == nil {
+				log.Printf("deepai 账号归一：删除重复的旧文件 uid=%s（同一账号只保留一条）", e.UID)
+			}
+		}
+	}
+	if err := ca.SaveAtomic(); err != nil {
+		return "", "", fmt.Errorf("保存 DeepAI 凭据失败：%w", err)
+	}
+	// 日志零 token（不变量 2）：只打 uid，绝不打 Key。
+	log.Printf("deepai 账号已保存（uid=%s 来源=%s 同账号告警=%v）", uid, deepaiSource(username, isPro), warn != "")
+	a.reloadAccounts()
+	a.afterAccountAdded(provider.DeepAI)
+	return uid, warn, nil
+}
+
+// deepaiSource 只用于日志：区分三条入口（不落任何凭据信息）。
+func deepaiSource(username string, isPro bool) string {
+	switch {
+	case username != "" && isPro:
+		return "login(pro)"
+	case username != "":
+		return "login"
+	default:
+		return "paste-key"
+	}
+}
+
+// ImportDeepAIDesktop 从本机官方桌面端的凭据文件导入账号（spec §8.3）。
+//
+// 与另外两条入口共用 persistDeepAIAccount：校验、uid 归一、机器指纹、昵称保留全部一致，
+// 因此「桌面导入」与「粘贴同一个 Key」产出的是**同一个文件**（不会重复建号）。
+func (a *App) ImportDeepAIDesktop(explicitDir, proxy string) (string, string, error) {
+	cred, err := logindeepai.FindDesktopCredentials(explicitDir)
+	if err != nil {
+		return "", "", err
+	}
+	return a.persistDeepAIAccount(cred.APIKey, cred.Username, proxy, cred.IsPro)
+}
+
+// completeDeepAILogin 浏览器 PKCE 登录成功后的落盘（与另外两条入口同一条通道）。
+func (a *App) completeDeepAILogin(r logindeepai.Result) error {
+	// 登录时填的出口在 /api/login/start 里存进 a.loginProxy（与 loginLabel 同款待用值）。
+	a.muLogin.Lock()
+	proxy := a.loginProxy
+	a.muLogin.Unlock()
+	if _, _, err := a.persistDeepAIAccount(r.APIKey, r.Username, proxy, r.IsPro); err != nil {
+		return err
+	}
+	return nil
+}
+
+// proxyCapableKind 报告该渠道是否支持「账号级出口」（目前只有 deepai）。
+//
+// 为什么要白名单：把代理写到别的渠道的凭据里只是**静默无效**（它们的 Transport 不读
+// 该字段），面板却会显示「已设置」——那种「看起来配了、实际没用」比没有这个功能更坏。
+func proxyCapableKind(kind provider.Kind) bool {
+	return kind == provider.DeepAI
+}
+
+// ChangeAccountProxy 修改某个账号的出口（空串 = 清空/直连）。
+//
+// 只改凭据文件里的 Proxy 字段并重载账号池：对话/目录/积分三条路径下一次请求就走新出口
+// （Transport 的缓存键含代理串，见 internal/deepai/proxy.go），不需要重启也不需要删号重加。
+func (a *App) ChangeAccountProxy(kind string, uid, proxy string) error {
+	k := provider.Kind(strings.TrimSpace(kind))
+	if !proxyCapableKind(k) {
+		return fmt.Errorf("%s 渠道没有「账号出口」概念：代理只在 deepai 渠道生效", k)
+	}
+	if k != provider.DeepAI {
+		return fmt.Errorf("%s 渠道暂不支持修改出口", k)
+	}
+	u, err := deepai.NormalizeProxy(proxy)
+	if err != nil {
+		return fmt.Errorf("代理配置有误：%w", err)
+	}
+	auths, err := auth.LoadDeepAIDir(a.cfg.AuthDir)
+	if err != nil {
+		return err
+	}
+	for _, au := range auths {
+		if au.UID != uid {
+			continue
+		}
+		au.Lock()
+		if u == nil {
+			au.Proxy = ""
+		} else {
+			au.Proxy = u.String()
+		}
+		au.Unlock()
+		if err := au.SaveAtomic(); err != nil { // SaveAtomic 自己持锁，故上面用 Lock/Unlock 配对
+			return fmt.Errorf("保存出口设置失败：%w", err)
+		}
+		// 日志只记 host:port（代理串里可能带凭据，零凭据红线）。
+		log.Printf("deepai 出口已更新 uid=%s proxy=%s", uid, proxyLogValue(u))
+		a.reloadAccounts()
+		return nil
+	}
+	return fmt.Errorf("未找到账号 %s", uid)
+}
+
+// proxyLogValue 只保留 host:port（空 = 直连）。
+func proxyLogValue(u *url.URL) string {
+	if u == nil {
+		return "(直连)"
+	}
+	return u.Host
 }
 
 // SubmitComateSID 提交用户粘贴的 wps_sid Cookie：验证 → 落盘 → 重载账号池。
@@ -2841,6 +3124,16 @@ func (a *App) reloadAccounts() {
 			rt.Pool.SyncToDir(auths)
 		}
 	}
+	// DeepAI Code：一枚 API Key = 一个账号，四条添加路径（浏览器 PKCE / 粘贴回调 /
+	// 粘贴 Key / 桌面凭据导入）都落成 deepai-*.json，都靠本分支同步进池。
+	if rt := a.runtime(provider.DeepAI); rt != nil && rt.Pool != nil {
+		auths, err := auth.LoadDeepAIDir(a.cfg.AuthDir)
+		if err != nil {
+			log.Printf("reload deepai accounts: %v", err)
+		} else {
+			rt.Pool.SyncToDir(auths)
+		}
+	}
 	// Comate：一个 WPS 账号一份 wps_sid，凭据由面板「粘贴 wps_sid」写入。
 	if rt := a.runtime(provider.Comate); rt != nil && rt.Pool != nil {
 		auths, err := auth.LoadComateDir(a.cfg.AuthDir)
@@ -2895,6 +3188,16 @@ func (a *App) reloadAccounts() {
 		auths, err := auth.LoadChatGPTDir(a.cfg.AuthDir)
 		if err != nil {
 			log.Printf("reload chatgpt accounts: %v", err)
+		} else {
+			rt.Pool.SyncToDir(auths)
+		}
+	}
+	// TeleAgent：凭据落在 auths/teleagent-*.json（浏览器登录捕获 / 粘贴 X-Token 写入）。
+	// 缺本分支就是「导入说成功、面板就是没有账号」（doubao/chatgpt 同款事故）。
+	if rt := a.runtime(provider.TeleAgent); rt != nil && rt.Pool != nil {
+		auths, err := auth.LoadTeleAgentDir(a.cfg.AuthDir)
+		if err != nil {
+			log.Printf("reload teleagent accounts: %v", err)
 		} else {
 			rt.Pool.SyncToDir(auths)
 		}
@@ -2990,7 +3293,9 @@ func (a *App) refreshIfSessionDead(rt *Runtime, au *auth.Auth, err error) bool {
 	if !errors.As(err, &ue) || ue.Kind != provider.ErrSessionDead {
 		return false
 	}
-	if au.RefreshToken == "" {
+	// 有些渠道（如 TeleAgent）没有独立 refresh token，轮换凭据就是 access token
+	// 本身；ModelScope 这类 ms- token 没有续期端点，必须继续跳过。
+	if !provider.CanRefreshToken(au, rt.Upstream) {
 		return false
 	}
 	log.Printf("session dead, refreshing platform=%s uid=%s", rt.Kind, au.UID)
@@ -3406,7 +3711,7 @@ func (a *App) SetBodyLog(on bool) error {
 	return nil
 }
 
-// SetRepairToolPairing 开关「悬空 tool_call 自动修补」（R173）：保存配置并热生效。
+// SetRepairToolPairing 开关「悬空 tool_call 自动修补」（R179）：保存配置并热生效。
 //
 // 生效机制：开关值存在 server.Handler 的可热更新字段里（Handler.SetRepairToolPairing），
 // 每个请求读一次，不需重启——与思考链防癞同款热切换口径。
@@ -4229,6 +4534,11 @@ type AccountView struct {
 	// 前端据此把它渲染成「Token 计数」面板（文案/单位/合计口径都随之切换），
 	// 且**不并入积分合计**——即「与积分分开统计和显示」（用户 2026-10-17 的要求）。
 	CreditsUnit string `json:"credits_unit,omitempty"`
+	// Proxy 该账号的出口（代理串，空 = 直连/跟随环境代理）。
+	// **只对「有出口语义」的渠道下发**（proxyCapableKind）——别的渠道 Transport 不读它，
+	// 下发只会让面板显示一个静默无效的值。这是唯一把出口送到前端的路径：
+	// 卡片/汇总条/tooltip 都不渲染它，只有「账号设置」弹层拿它回填输入框。
+	Proxy string `json:"proxy,omitempty"`
 	// CreditsTerm 渠道级**显示术语**（空 = 「积分」）：ModelScope 站内叫「魔粒」。
 	// 只改文案，不改计量口径（仍是积分，并入合计）；与 credits_unit 并列的单一来源。
 	CreditsTerm string `json:"credits_term,omitempty"`
@@ -4392,8 +4702,25 @@ func (a *App) GetState() State {
 	return st
 }
 
+// deepaiProxies 一次性读出 deepai 账号的 uid → 出口（accountViews 里不再逐号解析文件）。
+func (a *App) deepaiProxies() map[string]string {
+	list, err := auth.LoadDeepAIDir(a.cfg.AuthDir)
+	if err != nil {
+		log.Printf("读取 deepai 凭据失败（出口列将显示为空）：%v", err)
+		return nil
+	}
+	out := make(map[string]string, len(list))
+	for _, au := range list {
+		au.RLock()
+		out[au.UID] = au.Proxy
+		au.RUnlock()
+	}
+	return out
+}
+
 func (a *App) accountViews() []AccountView {
 	statuses := a.allStatuses()
+	proxies := a.deepaiProxies()
 	out := make([]AccountView, 0, len(statuses))
 	for _, s := range statuses {
 		group := a.accountGroup(s.UID)
@@ -4426,6 +4753,11 @@ func (a *App) accountViews() []AccountView {
 			RefreshTokenMissing:       missingRT,
 			RefreshTokenMissingReason: missingRTWhy,
 		})
+		if proxyCapableKind(provider.Kind(group)) {
+			v := out[len(out)-1]
+			v.Proxy = proxies[s.UID]
+			out[len(out)-1] = v
+		}
 	}
 	// 面板统一渠道序展示（R142）：按显示名字节序，自定义渠道钉最末。
 	sortChannelsByOrder(out, func(v AccountView) provider.Kind { return provider.Kind(v.Group) })
@@ -4616,10 +4948,13 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			// 只对上游不提供稳定身份字段的渠道有意义（当前是 CodeArts）：填了就是独立账号，
 			// 留空则按「同一账号重新登录」处理（覆盖该渠道已有条目）。
 			AccountLabel string `json:"account_label"`
+			// Proxy 账号级出口（仅 deepai）：登录时账号还不存在，先暂存、随后随账号落盘。
+			Proxy string `json:"proxy"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		a.muLogin.Lock()
 		a.loginLabel = strings.TrimSpace(req.AccountLabel)
+		a.loginProxy = strings.TrimSpace(req.Proxy)
 		a.loginBackendOpened = false
 		a.muLogin.Unlock()
 		url, err := a.StartLoginFor(req.Channel)
@@ -4692,6 +5027,13 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			// 状态在文件（login-state.json）而非内存会话，故把路径传进去；
 			// 凭证解析/写入与自动回调同一条 state 通道，Poll 零分叉。
 			if err := logintrae.SubmitCallbackURL(a.loginStateFP, req.URL); err != nil {
+				apiError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		case provider.DeepAI:
+			// 内存会话通道（state 常数时间比对、授权码只兑换一次，见 internal/login_deepai）。
+			// 只粘 code 会被拒：拿不到 state 无法确认归属本次登录。
+			if err := logindeepai.SubmitCallbackURL(req.URL); err != nil {
 				apiError(w, http.StatusBadRequest, err.Error())
 				return
 			}
@@ -4802,7 +5144,67 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warning": warn})
 	})
+	mux.HandleFunc("POST /api/login/teleagent_token", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Token string `json:"token"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		uid, err := a.SubmitTeleAgentToken(req.Token)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid})
+	})
+	// 从本机官方桌面端凭据导入（读出明文 {apiKey, username, isPro} → 与粘贴 Key 同一条通道）。
+	mux.HandleFunc("POST /api/login/deepai_import", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Dir   string `json:"dir"`
+			Proxy string `json:"proxy"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		uid, warn, err := a.ImportDeepAIDesktop(req.Dir, req.Proxy)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warning": warn})
+	})
+	// 修改账号出口（账号级代理）。只对「有出口语义」的渠道开放（proxyCapableKind）：
+	// 别的渠道写进去只是静默无效，面板却会显示已设置 —— 那种「看起来配了」更坏。
+	mux.HandleFunc("POST /api/account/proxy", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Channel string `json:"channel"`
+			UID     string `json:"uid"`
+			Proxy   string `json:"proxy"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if err := a.ChangeAccountProxy(req.Channel, req.UID, req.Proxy); err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
 
+	mux.HandleFunc("POST /api/login/deepai_key", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			APIKey string `json:"api_key"`
+			Proxy  string `json:"proxy"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		uid, warn, err := a.SubmitDeepAIKey(req.APIKey, req.Proxy)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warning": warn})
+	})
 	mux.HandleFunc("POST /api/login/comate_sid", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			SID string `json:"sid"`
@@ -5454,14 +5856,19 @@ type feesModelRow struct {
 	// Color 为促销标签颜色（形如 "#FF0000"），无则空。
 	Color string `json:"color,omitempty"`
 	// HasContext 标记该模型的上下文窗口/最大输出是否可展示：
-	// 上游接口真实返回（ContextFromAPI）或本工具手工实测（HandMeasured）均置 true。
-	// false 表示无可靠数据（硬编码估算或上游不返回且未实测），前端提示「未知」而非展示数字。
+	// 上游接口真实返回（ContextFromAPI）、上游边界探测（ContextFromProbe）、
+	// 本工具手工实测（HandMeasured）或用户面板手填（ContextFromUser）均置 true。
+	// false 表示无可靠来源（无来源的硬编码估算，或上游不返回且未实测/手填），
+	// 前端提示「未知」而非展示数字。
 	HasContext    bool  `json:"has_context"`
 	ContextWindow int64 `json:"context_window,omitempty"`
 	MaxTokens     int64 `json:"max_tokens,omitempty"`
 	// HandMeasured 标记上述上下文值是**本工具实测**（非上游声明），前端据此加「实测」标注。
 	HandMeasured bool `json:"hand_measured,omitempty"`
-	// CapSource 能力/上下文数据的来源，供前端逐行如实标注（R119）：
+	// ContextSource 单独标注上下文来源（api/probe/measured/user，空=未知）。
+	// 与 CapSource 分开：同一模型可能能力来自接口、上下文来自边界探测。
+	ContextSource string `json:"context_source,omitempty"`
+	// CapSource 能力数据的来源，供前端逐行如实标注（R119）：
 	// "api"=上游声明、"measured"=本工具实测、"user"=面板手填、""=未声明（前端显「未探测」）。
 	// 只影响展示文案，不影响路由；与自定义渠道配置里的 cap_source 同源。
 	CapSource string `json:"cap_source,omitempty"`
@@ -5534,12 +5941,13 @@ func buildFeesChannels(modelsByKind map[provider.Kind][]provider.ModelInfo,
 				ID:            provider.PublicModelID(k, mi.ID),
 				ContextWindow: mi.ContextWindow,
 				MaxTokens:     mi.MaxTokens,
-				// 仅上游接口返回的上下文可信；硬编码估算值不展示数字。
-				// 上游声明（API）或本工具手工实测均视为「有上下文可展示」；
-				// 前端据 hand_measured 区分并加「实测」标注，不把实测冒充成官方值。
-				HasContext:   mi.ContextFromAPI || mi.HandMeasured || mi.ContextFromUser,
-				HandMeasured: mi.HandMeasured,
-				CapSource:    capSourceOf(mi),
+				// 仅可追溯来源的上下文才展示数字：上游接口、上游边界探测、
+				// 本工具实测或用户手填。没有来源标记的硬编码估值不展示。
+				// 前端据 context_source 如实标注，不把探测/实测/手填冒充成接口返回值。
+				HasContext:    mi.ContextFromAPI || mi.ContextFromProbe || mi.HandMeasured || mi.ContextFromUser,
+				HandMeasured:  mi.HandMeasured,
+				ContextSource: contextSourceOf(mi),
+				CapSource:     capSourceOf(mi),
 				// 能力标记与 /v1/models 同源，保证 UI 图标与接口声明一致。
 				SupportsImages:    mi.SupportsImages,
 				SupportsReasoning: mi.SupportsReasoning,
@@ -5627,6 +6035,22 @@ func (a *App) FeesInfo() map[string]any {
 		result["error"] = errMsg
 	}
 	return result
+}
+
+// contextSourceOf 把上下文来源单独归成字符串，给面板如实标注（R119/R49）。
+// 优先级 api > probe > measured > user：同时置位时以最权威的为准。
+func contextSourceOf(mi provider.ModelInfo) string {
+	switch {
+	case mi.ContextFromAPI:
+		return "api"
+	case mi.ContextFromProbe:
+		return "probe"
+	case mi.HandMeasured:
+		return "measured"
+	case mi.ContextFromUser:
+		return "user"
+	}
+	return ""
 }
 
 // capSourceOf 把 ModelInfo 的三个互斥来源位归成一个字符串，给面板逐行标注（R119）。

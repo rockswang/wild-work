@@ -875,8 +875,11 @@ func (s *Scheduler) RunKeepaliveNow() {
 	log.Printf("refresh batch start platform=%s", name)
 	for _, st := range s.cfg.Pool.List() {
 		a := s.cfg.Pool.AuthByUID(st.UID)
-		if a == nil || a.RefreshToken == "" {
-			msg := "no refresh token"
+		// 有些渠道（如 TeleAgent）没有独立的 refresh token，唯一的轮换凭据就是
+		// access token 本身；用 Capability 判据，避免把无续期端点的粘贴型渠道
+		//（如 ModelScope ms- token）也误判成可刷新。
+		if !provider.CanRefreshToken(a, s.cfg.Upstream) {
+			msg := "no credential"
 			log.Printf("refresh skip platform=%s uid=%s reason=%s", name, st.UID, msg)
 			s.notifyRefresh(st.UID, false, msg)
 			continue

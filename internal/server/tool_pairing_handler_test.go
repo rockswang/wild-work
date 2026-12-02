@@ -1,6 +1,6 @@
 package server
 
-// R173：悬空 tool_call 修补在**真实 handler 路径**上的行为。
+// R179：悬空 tool_call 修补在**真实 handler 路径**上的行为。
 //
 // 修补本体（FIFO 配对判据）的用例在 internal/upstream/tool_pair_repair_test.go；
 // 本文件只锁 server 侧的接线语义：

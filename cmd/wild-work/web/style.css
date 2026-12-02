@@ -40,6 +40,10 @@
   --ch-zcode: #581c87;       /* ZCode 极客深紫檀 */
   --ch-gemini: #88117c;      /* Gemini 官方星云品紫 */
   --ch-codearts: #991b1b;    /* CodeArts 华为云深绯红 */
+  /* DeepAI Code：深松石绿（桌面端是青绿系基调，但直接取官方亮青会与 wbai/trae 撞色；
+     取同色相压暗一档 #134e4a —— 白字对比 9.48，与最近邻 chatgpt ΔE2000=11.0（<14，
+     属已知弱邻对，与 lingxi/qodercom 6.1 同级取舍））。 */
+  --ch-deepai: #134e4a;
   /* ModelScope 两区（D18）：国内站 柔蓝、国际站 暗岿金。
      ⚠️ 国际站原案 #b45309 与既有 loomy 完全同色（ΔE 0），R99 「无完全同色」硬约束通不过，
      改取同色相更暗的 #854d0e（白字对比 6.85，与最近邻 loomy ΔE 11.1）。 */
@@ -47,6 +51,9 @@
   --ch-modelscopeai: #854d0e; /* ModelScopeAI 魔搭国际站 暗岿金（与 loomy 同色相但更暗，避免撞色） */
   --ch-chatgpt: #486262;     /* ChatGPT Web 石墨青（网页逆向通道；白字对比 6.56，最小 ΔE2000 12.2，不新增弱邻对） */
   --ch-doubao: #7c2742;      /* 豆包 酒红/勃艮第（ByteDance Doubao；新增色，实测最近邻 Gemini ΔE2000=15.7，避开 loomy/minimax 暖橙与 lingxi/qodercom 紫） */
+  /* TeleAgent（中国电信 TeleAI）：深青（品牌青绿压暗，白字对比 6.74；与最近邻 chatgpt
+     ΔE2000=12.34，属已知弱邻对，与 deepai/chatgpt 同级取舍，未新增完全同色）。 */
+  --ch-teleagent: #1c788c;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -161,6 +168,7 @@ body {
 .btn.primary.alt.zcode { background: var(--ch-zcode); border-color: var(--ch-zcode); }
 .btn.primary.alt.gemini { background: var(--ch-gemini); border-color: var(--ch-gemini); }
 .btn.primary.alt.codearts { background: var(--ch-codearts); border-color: var(--ch-codearts); }
+.btn.primary.alt.deepai { background: var(--ch-deepai); border-color: var(--ch-deepai); }
 .btn.primary.alt.cline { background: var(--ch-cline); border-color: var(--ch-cline); }
 .btn.primary.alt.comate { background: var(--ch-comate); border-color: var(--ch-comate); }
 .btn.primary.alt.modelscope { background: var(--ch-modelscope); border-color: var(--ch-modelscope); }
@@ -168,6 +176,7 @@ body {
 .btn.primary.alt.lingxi { background: var(--ch-lingxi); border-color: var(--ch-lingxi); }
 .btn.primary.alt.doubao { background: var(--ch-doubao); border-color: var(--ch-doubao); }
 .btn.primary.alt.chatgpt { background: var(--ch-chatgpt); border-color: var(--ch-chatgpt); }
+.btn.primary.alt.teleagent { background: var(--ch-teleagent); border-color: var(--ch-teleagent); }
 .btn.primary.alt.custom { background: var(--ch-custom); border-color: var(--ch-custom); }
 
 /* 智谱清言登录弹层步骤列表 */
@@ -393,6 +402,7 @@ body {
 .badge.zcode { background: var(--ch-zcode); }
 .badge.gemini { background: var(--ch-gemini); }
 .badge.codearts { background: var(--ch-codearts); }
+.badge.deepai { background: var(--ch-deepai); }
 .badge.cline { background: var(--ch-cline); }
 .badge.comate { background: var(--ch-comate); }
 .badge.modelscope { background: var(--ch-modelscope); }
@@ -400,6 +410,7 @@ body {
 .badge.lingxi { background: var(--ch-lingxi); }
 .badge.doubao { background: var(--ch-doubao); }
 .badge.chatgpt { background: var(--ch-chatgpt); }
+.badge.teleagent { background: var(--ch-teleagent); }
 .badge.custom { background: var(--ch-custom); }
 
 .tag { font-size: 10px; padding: 2px 7px; border-radius: 10px; white-space: nowrap; }
@@ -673,7 +684,7 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
   font-variant-numeric: tabular-nums; cursor: help;
 }
 .fees code + .ctx-tag { vertical-align: baseline; }
-/* 本工具实测值（带 *）：用警示色区分，避免与上游官方声明混淆 */
+/* 非接口直出值（边界探测/本工具实测/手填，带 *）：用警示色区分，避免与接口返回值混淆 */
 .fees .ctx-tag.hand { color: var(--warn); border-bottom: 1px dotted var(--warn); }
 
 /* 思考档位标记（issue #96）：模型 ID 后的 [low·high·max] 小字标 */
@@ -1901,3 +1912,61 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 .time-editor { display: inline-flex; align-items: center; gap: 6px; }
 .time-editor[hidden] { display: none; }
 .time-pick { width: 116px; padding: 5px 8px; font-size: 13px; }
+
+/* 负数余额（DeepAI 的 Theos 可为负 = 已超额）：如实展示、只上红字，不改写数字。
+   免费模型不受影响，具体说明在 title 里（不占版面）。 */
+.credit-neg { color: var(--danger); font-variant-numeric: tabular-nums; }
+
+/* 隐藏渠道面板 */
+.hidden-ch-panel {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 10px;
+  background: #fafbff;
+}
+.hidden-ch-panel.hidden { display: none; }
+.hidden-ch-section { margin-bottom: 10px; }
+.hidden-ch-section:last-of-type { margin-bottom: 6px; }
+.hidden-ch-section-title {
+  font-size: 12px;
+  color: #475569;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.hidden-ch-panel-toggle {
+  font-weight: 600;
+  color: #1e293b;
+}
+.hidden-ch-section .hint {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #64748b;
+}
+.hidden-ch-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+.hidden-ch-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #334155;
+  cursor: pointer;
+  user-select: none;
+}
+.hidden-ch-item input { margin: 0; }
+.hidden-ch-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.cs-chip.cs-hidden {
+  border-style: dashed;
+  color: #64748b;
+  background: #f8fafc;
+}
+.cs-chip.cs-hidden:hover { background: #eef2ff; color: var(--primary); border-color: var(--primary); }

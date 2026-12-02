@@ -72,13 +72,17 @@ func okEnvelope(data string) string { return `{"code":"000000","desc":"","data":
 // TestDailyCheckinRequestShape 守门：路径/方法/鉴权头/请求体都必须与官方客户端一致。
 //
 // 证据：points-service.js:434-450（grantPetWorkReward 只发三个字段）、
-// :416-418（快照路径）、:123-125（**只发 token 头**，没有 Authorization）。
+// :416-418（快照路径）、:123-125（**只发 token 头**：没有 Authorization，
+// 也没有 traceparent / loomy-version / Accept）。
 func TestDailyCheckinRequestShape(t *testing.T) {
-	var gotPath, gotMethod, gotToken, gotBody, gotVersion string
+	var gotPath, gotMethod, gotToken, gotBody, gotVersion, gotAuth, gotTP, gotAccept string
 	c, _ := newDailyServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotMethod = r.URL.Path, r.Method
 		gotToken = r.Header.Get("token")
 		gotVersion = r.Header.Get("loomy-version")
+		gotAuth = r.Header.Get("Authorization")
+		gotTP = r.Header.Get("traceparent")
+		gotAccept = r.Header.Get("Accept")
 		b, _ := io.ReadAll(r.Body)
 		gotBody = string(b)
 		_, _ = io.WriteString(w, okEnvelope(
@@ -99,8 +103,18 @@ func TestDailyCheckinRequestShape(t *testing.T) {
 	if gotToken != a.AccessToken {
 		t.Fatalf("token 头 = %q, want session", gotToken)
 	}
-	if gotVersion != AppVersion {
-		t.Fatalf("loomy-version = %q", gotVersion)
+	// 官方积分面只发 token：链路头/版本头/Authorization 都不该出现（points-service.js:123-125）。
+	if gotVersion != "" {
+		t.Fatalf("积分面不应发 loomy-version，got %q", gotVersion)
+	}
+	if gotAuth != "" {
+		t.Fatalf("积分面不应发 Authorization，got %q", gotAuth)
+	}
+	if gotTP != "" {
+		t.Fatalf("积分面不应发 traceparent，got %q", gotTP)
+	}
+	if gotAccept != "" {
+		t.Fatalf("积分面不应发 Accept，got %q", gotAccept)
 	}
 
 	var body map[string]any

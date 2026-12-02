@@ -143,6 +143,16 @@ var reDateSuffix = regexp.MustCompile(`-\d{4}$`)
 // normalizeModelID 去掉末尾的四位日期后缀（协议 §2.5(b)）。
 func normalizeModelID(id string) string { return reDateSuffix.ReplaceAllString(id, "") }
 
+// staticRealIDs 静态兑底的出站改写映射（归一化 id → 上游注册的原样 id）。
+//
+// R176（2026-11-30 owner 实测反馈）：上游把 DeepSeek v4.1 flash 的注册 id 换成
+// 带日期后缀的 `deepseek-v4.1-flash-1017`，裸名请求上游不认；目录展示仍按
+// 协议 §2.5(b) 归一化去后缀，故出站需要这层回写。静态项只在动态目录未命中时
+// 兑底——builtin 目录恢复下发裸名或换新日期后，动态映射自动接管。
+var staticRealIDs = map[string]string{
+	"deepseek-v4.1-flash": "deepseek-v4.1-flash-1017",
+}
+
 // isHiddenModel 视觉模型从目录隐藏（协议 §2.5(b)：id 含 `-VL-` 或以 `-VL` 结尾）。
 func isHiddenModel(id string) bool {
 	return strings.Contains(id, "-VL-") || strings.HasSuffix(id, "-VL")
@@ -159,6 +169,9 @@ type catalogCache struct {
 	maas map[string]string
 	// builtin GET /v1/model/builtin 的模型 id 集合。官方语义：命中即恒不发 maas_type。
 	builtin map[string]bool
+	// realIDs 归一化 id → 上游注册的原样 id（带日期后缀）。出站改写用（R176）。
+	// nil/空 = 目录未下发带后缀的 id，出站不改写（再退 staticRealIDs 兑底）。
+	realIDs map[string]string
 }
 
 // cachedCatalog 取未过期的缓存（nil = 无缓存/已过期）。
@@ -171,11 +184,26 @@ func (c *Client) cachedCatalog() *catalogCache {
 	return c.cat
 }
 
-// storeCatalog 写入目录缓存（models / maas 映射 / builtin 集合）。
-func (c *Client) storeCatalog(models []provider.ModelInfo, maas map[string]string, builtin map[string]bool) {
+// storeCatalog 写入目录缓存（models / maas 映射 / builtin 集合 / 出站改写映射）。
+func (c *Client) storeCatalog(models []provider.ModelInfo, maas map[string]string, builtin map[string]bool, realIDs map[string]string) {
 	c.catMu.Lock()
 	defer c.catMu.Unlock()
-	c.cat = &catalogCache{at: time.Now(), models: models, maas: maas, builtin: builtin}
+	c.cat = &catalogCache{at: time.Now(), models: models, maas: maas, builtin: builtin, realIDs: realIDs}
+}
+
+// UpstreamModel 返回该模型出站应使用的 id：动态目录记录的原样 id 优先，
+// 未命中退 staticRealIDs 静态兑底，都没有则原样返回（不改写）。每次对话前
+// 调用，不发网络请求。
+func (c *Client) UpstreamModel(model string) string {
+	if cat := c.cachedCatalog(); cat != nil {
+		if real, ok := cat.realIDs[model]; ok && real != "" {
+			return real
+		}
+	}
+	if real, ok := staticRealIDs[model]; ok {
+		return real
+	}
+	return model
 }
 
 // maasTypeFor 返回该模型出站应带的 maas_type 值；空串 = **不发该头**。
@@ -235,6 +263,7 @@ func (c *Client) FetchModels(a *auth.Auth) ([]provider.ModelInfo, error) {
 	}
 	maas := map[string]string{}
 	builtin := map[string]bool{}
+	realIDs := map[string]string{}
 	var dynamic []modelEntry
 
 	// builtin 组（需要签名；无凭据时跳过）。
@@ -243,6 +272,11 @@ func (c *Client) FetchModels(a *auth.Auth) ([]provider.ModelInfo, error) {
 			for _, e := range entries {
 				id := normalizeModelID(e.ID)
 				builtin[id] = true // 官方语义：builtin 命中的模型恒不发 maas_type
+				if id != e.ID {
+					// 目录展示用归一化 id，但上游注册的是原样 id（带日期后缀），
+					// 出站必须回写原样（R176），否则裸名请求上游不认。
+					realIDs[id] = e.ID
+				}
 				dynamic = append(dynamic, modelEntry{ID: id, Name: e.Name})
 			}
 		}
@@ -252,7 +286,7 @@ func (c *Client) FetchModels(a *auth.Auth) ([]provider.ModelInfo, error) {
 		// 理论上不会走到（静态表非空），防御性兜底。
 		return c.staticModels(), nil
 	}
-	c.storeCatalog(models, maas, builtin)
+	c.storeCatalog(models, maas, builtin, realIDs)
 	return models, nil
 }
 

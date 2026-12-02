@@ -994,6 +994,68 @@ func TestChatBodyDefaults(t *testing.T) {
 	}
 }
 
+// TestUpstreamModelRewrite R176：归一化 id 出站回写上游原样 id。
+// 目录展示按协议 §2.5(b) 去日期后缀，但上游注册的是带后缀的原样 id；
+// 动态目录映射优先，staticRealIDs 兑底，未知模型原样返回。
+func TestUpstreamModelRewrite(t *testing.T) {
+	c := NewWithBase("http://127.0.0.1:1") // 不发请求，仅用缓存
+
+	// 无目录缓存：静态兑底命中 deepseek-v4.1-flash → -1017。
+	if got := c.UpstreamModel("deepseek-v4.1-flash"); got != "deepseek-v4.1-flash-1017" {
+		t.Errorf("静态兑底 rewrite = %q, want deepseek-v4.1-flash-1017", got)
+	}
+	// 未知模型原样返回。
+	if got := c.UpstreamModel("GLM-5.2"); got != "GLM-5.2" {
+		t.Errorf("未知模型被改写：%q", got)
+	}
+	// 动态目录映射优先于静态表。
+	c.storeCatalog(nil, nil, nil, map[string]string{"deepseek-v4.1-flash": "deepseek-v4.1-flash-0731"})
+	if got := c.UpstreamModel("deepseek-v4.1-flash"); got != "deepseek-v4.1-flash-0731" {
+		t.Errorf("动态映射优先：= %q, want -0731", got)
+	}
+}
+
+// TestChatBodyWritesResolvedModel R176：buildChatBody 必须回写 model 字段，
+// 保证出站 id 与上游注册一致（调用方传解析后的 id）。
+func TestChatBodyWritesResolvedModel(t *testing.T) {
+	out, err := buildChatBody([]byte(`{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"x"}]}`), "deepseek-v4.1-flash-1017", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(out, &obj); err != nil {
+		t.Fatal(err)
+	}
+	if obj["model"] != "deepseek-v4.1-flash-1017" {
+		t.Errorf("出站 model = %v, want deepseek-v4.1-flash-1017", obj["model"])
+	}
+}
+
+// TestChatBodyNormalizesDeveloperRole developer role 必须归一为 system。
+//
+// 上游（InferHub/ModelArts）role 白名单不含 developer：收到 developer 就丢掉该条
+// 并回 "Message role cannot empty"。开了 reasoning 的 pi 会把 system 指令发成
+// developer，故本渠道必须显式归一。
+func TestChatBodyNormalizesDeveloperRole(t *testing.T) {
+	in := `{"model":"GLM-5.2","messages":[{"role":"developer","content":"sys"},{"role":"user","content":"x"}]}`
+	out, err := buildChatBody([]byte(in), "GLM-5.2", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(out, &obj); err != nil {
+		t.Fatal(err)
+	}
+	msgs := obj["messages"].([]any)
+	first := msgs[0].(map[string]any)
+	if first["role"] != "system" {
+		t.Errorf("developer role 必须归一为 system，实际 %v", first["role"])
+	}
+	if second := msgs[1].(map[string]any); second["role"] != "user" {
+		t.Errorf("其余 role 不得改动，实际 %v", second["role"])
+	}
+}
+
 // TestChatBodyStripsIneffectiveReasoning reasoning/reasoning_effort 剥离但保留 reasoning_summary。
 func TestChatBodyStripsIneffectiveReasoning(t *testing.T) {
 	in := `{"model":"GLM-5.2","reasoning_effort":"high","reasoning":{"effort":"low"},"reasoning_summary":"auto","messages":[{"role":"user","content":"x"}]}`
@@ -1094,7 +1156,7 @@ func TestChatStreamBenefitHeaderAndRetry(t *testing.T) {
 	c := NewWithBase(srv.URL)
 	// 前置：造出「首次带 maas_type」的状态。判据改成 builtin 优先后不再自动命中该模型（R143），
 	// 故这里显式写入 maas 映射；断言一字不改。
-	c.storeCatalog(nil, map[string]string{"deepseek-v4.1-flash": "benefit"}, nil)
+	c.storeCatalog(nil, map[string]string{"deepseek-v4.1-flash": "benefit"}, nil, nil)
 	rc, status, raw, err := c.ChatStream(makeAuth("u1"), []byte(`{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"x"}]}`))
 	if err != nil {
 		t.Fatalf("ChatStream: %v", err)
@@ -1479,7 +1541,7 @@ func TestMaasTypeFollowsBuiltinCatalog(t *testing.T) {
 	if got := c.maasTypeFor("deepseek-v4.1-flash"); got != "" {
 		t.Errorf("无目录证据时不得发 maas_type，得到 %q", got)
 	}
-	c.storeCatalog(nil, maas, builtin)
+	c.storeCatalog(nil, maas, builtin, nil)
 	// ① builtin 优先：同一模型两份目录都有 ⇒ 必须不发（这是唯一能观测到优先级的用例）。
 	if got := c.maasTypeFor("deepseek-v4.1-flash"); got != "" {
 		t.Errorf("两份目录都列出时必须由 builtin 压掉 maas_type，得到 %q", got)
