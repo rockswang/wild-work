@@ -1903,9 +1903,24 @@ for (const [label, re] of uniq) {
       !/NO_EXPLICIT_CHECKIN[^)]*"loomy"/.test(raw)],
     ["loomy 在网页版登录集合里（否则「＋Loomy」不弹登录框）",
       /WEB_LOGIN_CHANNELS = new Set\(\[[^\]]*"loomy"/.test(raw)],
-    // Loomy 与 raccoon 相反：后端不拉浏览器，必须由前端 window.open 打开引导页。
-    ["loomy 的登录分支有 window.open（否则引导页打不开）",
-      /channel === "loomy"[\s\S]{0,600}?window\.open\(url/.test(raw)],
+    // R180：Loomy 的短信表单由**面板**承载（网关可能在手机/远程主机上，本机 127.0.0.1 页面
+    // 在用户电脑上必然打不开）。故这里锁死两件事：① 不再 window.open；② 弹层三件套 +
+    // 两个面板端点齐全且**不传 msgid**（msgid 是服务端状态，前端持有就是多一个泄露面）。
+    ["loomy 的登录分支改由面板弹层承载（R180：不再 window.open 本机引导页）",
+      /channel === "loomy"\)\s*\{\s*openLoomyDialog\(\)/.test(raw) &&
+      !/channel === "loomy"[\s\S]{0,600}?window\.open\(url/.test(raw)],
+    // 真机回归：账号由后端 pollLogin 落盘并刷新，前端不起轮询就永远停在「正在保存账号…」。
+    ["loomy 的登录分支同时起状态轮询（否则卡在「正在保存账号…」）",
+      /channel === "loomy"\)\s*\{[^}]*startLoginPoll\(\)/.test(raw)],
+    ["Loomy 弹层三件套齐全（手机号 / 验证码 / 获取验证码 + 提交）",
+      html.includes('id="loomyOverlay"') && html.includes('id="loomyPhone"') &&
+      html.includes('id="loomyCode"') && html.includes('id="btnLoomySend"') &&
+      html.includes('id="btnLoomySubmit"')],
+    ["Loomy 弹层只发手机号与验证码（msgid 全程留在服务端）",
+      raw.includes('api("/api/login/loomy/send_code", { phone })') &&
+      raw.includes('api("/api/login/loomy/submit", { phone, code })')],
+    ["Loomy 弹层取消时通知后端收尾（否则会话与登录中状态白留）",
+      /function bindLoomyDialog\(\)[\s\S]{0,900}?api\("\/api\/login\/cancel"/.test(raw)],
     ["loomy 的弹窗文案不再套用「互踢/自动续期」（Loomy 无 refresh 端点）",
       (() => {
         // 只检查**用户可见的文案**（lcMsg 赋值段），并先剥掉注释 ——

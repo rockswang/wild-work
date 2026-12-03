@@ -186,8 +186,8 @@ func isolate(t *testing.T) string {
 
 // TestLoginURLIsNotLoopback LoginURL 常量是「逻辑入口」文案锚点，不得指向本机。
 //
-// 真正给前端打开的是 Start 返回的本机引导页地址；本常量只用于说明文案与测试锚点，
-// 故它必须是上游 https 地址（防止有人误把它当成可用的登录入口）。
+// R180 之后登录表单由面板承载，Start 不再返回任何地址；本常量只用于说明文案与
+// 文档锚点，故它必须是上游 https 地址（防止有人误把它当成可用的登录入口）。
 func TestLoginURLIsNotLoopback(t *testing.T) {
 	if !strings.HasPrefix(LoginURL, "https://") {
 		t.Fatalf("LoginURL 必须是 https：%s", LoginURL)
@@ -401,9 +401,12 @@ func TestLoginSuccess(t *testing.T) {
 		t.Fatalf("Start 失败：%v", err)
 	}
 
-	r, err := Login(NewClient(), "13800138000", "123456", testMsgID)
+	if _, err := SendCode(NewClient(), "13800138000"); err != nil {
+		t.Fatalf("发验证码失败：%v", err)
+	}
+	r, err := SubmitCode(NewClient(), "13800138000", "123456")
 	if err != nil {
-		t.Fatalf("Login 失败：%v", err)
+		t.Fatalf("SubmitCode 失败：%v", err)
 	}
 	if r.AccessToken != testSession {
 		t.Fatalf("AccessToken 期望 %q 实际 %q", testSession, r.AccessToken)
@@ -437,7 +440,10 @@ func TestLoginWrongCode(t *testing.T) {
 	if _, err := Start(NewClient(), statePath); err != nil {
 		t.Fatalf("Start 失败：%v", err)
 	}
-	r, err := Login(NewClient(), "13800138000", "000000", testMsgID)
+	if _, err := SendCode(NewClient(), "13800138000"); err != nil {
+		t.Fatalf("发验证码失败：%v", err)
+	}
+	r, err := SubmitCode(NewClient(), "13800138000", "000000")
 	if err == nil {
 		t.Fatalf("错误验证码应失败，实际拿到 %+v", r)
 	}
@@ -448,7 +454,7 @@ func TestLoginWrongCode(t *testing.T) {
 	if _, perr := Poll(NewClient(), statePath); perr != ErrPending {
 		t.Fatalf("输错验证码后流程应仍为 pending（可重试），实际 %v", perr)
 	}
-	if _, err := Login(NewClient(), "13800138000", "123456", testMsgID); err != nil {
+	if _, err := SubmitCode(NewClient(), "13800138000", "123456"); err != nil {
 		t.Fatalf("重试应成功：%v", err)
 	}
 }
@@ -460,7 +466,10 @@ func TestLoginMissingUserID(t *testing.T) {
 	if _, err := Start(NewClient(), statePath); err != nil {
 		t.Fatalf("Start 失败：%v", err)
 	}
-	r1, err := Login(NewClient(), "13800138000", "123456", testMsgID)
+	if _, err := SendCode(NewClient(), "13800138000"); err != nil {
+		t.Fatalf("发验证码失败：%v", err)
+	}
+	r1, err := SubmitCode(NewClient(), "13800138000", "123456")
 	if err != nil {
 		t.Fatalf("Login 失败：%v", err)
 	}
@@ -468,9 +477,9 @@ func TestLoginMissingUserID(t *testing.T) {
 		t.Fatal("缺 userid 时 UID 必须由回落规则派生，不能为空")
 	}
 	// 同一份 session 必须得到同一个 UID（否则重复登录会写成两个账号文件）。
-	r2, err := Login(NewClient(), "13800138000", "123456", testMsgID)
+	r2, err := SubmitCode(NewClient(), "13800138000", "123456")
 	if err != nil {
-		t.Fatalf("第二次 Login 失败：%v", err)
+		t.Fatalf("第二次 SubmitCode 失败：%v", err)
 	}
 	if r1.UID != r2.UID {
 		t.Fatalf("同一 session 的 UID 应稳定：%q vs %q", r1.UID, r2.UID)
@@ -488,20 +497,23 @@ func TestLoginMissingSessionIsError(t *testing.T) {
 	if _, err := Start(NewClient(), statePath); err != nil {
 		t.Fatalf("Start 失败：%v", err)
 	}
-	if _, err := Login(NewClient(), "13800138000", "123456", testMsgID); err == nil {
+	if _, err := SendCode(NewClient(), "13800138000"); err != nil {
+		t.Fatalf("发验证码失败：%v", err)
+	}
+	if _, err := SubmitCode(NewClient(), "13800138000", "123456"); err == nil {
 		t.Fatal("缺 session 时应报错")
 	}
 }
 
-// TestLoginRequiresMsgID 没先发验证码（msgid 空）时本地拒绝。
-func TestLoginRequiresMsgID(t *testing.T) {
+// TestSubmitRequiresSentCode 没先发过验证码（服务端没有 msgid）时必须本地拒绝。
+func TestSubmitRequiresSentCode(t *testing.T) {
 	f := newFake(t, nil)
 	statePath := isolate(t)
 	if _, err := Start(NewClient(), statePath); err != nil {
 		t.Fatalf("Start 失败：%v", err)
 	}
-	if _, err := Login(NewClient(), "13800138000", "123456", ""); err == nil {
-		t.Fatal("msgid 为空时应本地报错")
+	if _, err := SubmitCode(NewClient(), "13800138000", "123456"); err == nil {
+		t.Fatal("没有下发记录时应本地报错")
 	}
 	if f.checkCount != 0 {
 		t.Fatalf("msgid 为空不得发请求，实际 %d 次", f.checkCount)
@@ -516,7 +528,10 @@ func TestLoginErrorsCarryNoToken(t *testing.T) {
 	if _, err := Start(NewClient(), statePath); err != nil {
 		t.Fatalf("Start 失败：%v", err)
 	}
-	_, err := Login(NewClient(), "13800138000", "123456", testMsgID)
+	if _, err := SendCode(NewClient(), "13800138000"); err != nil {
+		t.Fatalf("发验证码失败：%v", err)
+	}
+	_, err := SubmitCode(NewClient(), "13800138000", "123456")
 	if err == nil {
 		t.Fatal("应失败")
 	}
@@ -526,10 +541,13 @@ func TestLoginErrorsCarryNoToken(t *testing.T) {
 
 	// 成功路径也不能把 session 放进日志关心的字段。
 	newFake(t, nil)
-	if _, lerr := Login(NewClient(), "13800138000", "123456", testMsgID); lerr != nil {
-		t.Fatalf("Login 失败：%v", lerr)
+	if _, err := SendCode(NewClient(), "13800138000"); err != nil {
+		t.Fatalf("发验证码失败：%v", err)
 	}
-	r, _ := Login(NewClient(), "13800138000", "123456", testMsgID)
+	if _, lerr := SubmitCode(NewClient(), "13800138000", "123456"); lerr != nil {
+		t.Fatalf("SubmitCode 失败：%v", lerr)
+	}
+	r, _ := SubmitCode(NewClient(), "13800138000", "123456")
 	if strings.Contains(r.LogFields(), r.AccessToken) {
 		t.Fatal("LogFields 不得包含 token（日志零 token 红线）")
 	}
@@ -700,11 +718,12 @@ func TestSaveAuthDoesNotCollideWithOtherChannels(t *testing.T) {
 // 登录编排：Start / Poll / SendCode / Cancel
 // ===========================================================================
 
-// TestStartReturnsGuideURL Start 必须立即返回**本机引导页**的地址，且初始状态是 pending。
+// TestStartCreatesSessionWithoutURL Start 只建会话：**不得**再返回任何 UI 地址。
 //
-// 为什么是本机页而不是上游官网：短信验证码要由本工具的签名协议真实下发，
-// 官网登录页的验证码不会交给本工具（见包注释）。前端对这个 URL 的处理是「原样 window.open」。
-func TestStartReturnsGuideURL(t *testing.T) {
+// R180：网关可能跑在手机/无桌面主机上，用户在自己电脑上打开面板 —— 本机 loopback
+// 页面在他那边必然打不开（127.0.0.1 指向用户自己的电脑）。故表单搬进面板，
+// Start 返回值恒为空串，前端据此打开弹层而不是 window.open。
+func TestStartCreatesSessionWithoutURL(t *testing.T) {
 	f := newFake(t, nil)
 	statePath := isolate(t)
 
@@ -712,11 +731,8 @@ func TestStartReturnsGuideURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start 失败：%v", err)
 	}
-	if !strings.HasPrefix(u, "http://127.0.0.1:") {
-		t.Fatalf("Start 应返回本机引导页地址（127.0.0.1），实际 %q", u)
-	}
-	if !strings.HasSuffix(u, guidePath) {
-		t.Fatalf("引导页路径应为 %q，实际 %q", guidePath, u)
+	if u != "" {
+		t.Fatalf("Start 不得返回任何地址（表单由面板承载），实际 %q", u)
 	}
 	s := CurrentStatus()
 	if s.Phase != PhasePending {
@@ -733,28 +749,25 @@ func TestStartReturnsGuideURL(t *testing.T) {
 	}
 }
 
-// TestStartRejectsConcurrent 已有进行中的流程时**幂等返回同一个引导页地址**（而不是报错）。
+// TestStartIsIdempotent 已有进行中的流程时**复用同一会话**（而不是报错、也不是换新会话）。
 //
-// 为什么不是报错：前端要拿到 auth_url 才会 window.open。若重复点「登录 Loomy」时这里报错，
-// 前端只弹一个 toast、不打开任何窗口，用户就**再也看不到**那个仍然活着的引导页（只能点取消重来）。
-// 返回同一个 URL 则让用户无论点什么都能继续，且不会起第二个监听端口。
-func TestStartRejectsConcurrent(t *testing.T) {
+// 为什么不是报错：用户连点「登录 Loomy」时前端不该弹错，更不该丢掉一个仍然有效的会话
+// （msgid 与失败提示都挂在它身上）。复用的判据是「仍是同一个会话对象」。
+func TestStartIsIdempotent(t *testing.T) {
 	newFake(t, nil)
 	statePath := isolate(t)
-	first, err := Start(NewClient(), statePath)
-	if err != nil {
+	if _, err := Start(NewClient(), statePath); err != nil {
 		t.Fatalf("第一次 Start 失败：%v", err)
 	}
-	second, err := Start(NewClient(), statePath)
-	if err != nil {
-		t.Fatalf("重复 Start 不应报错（应幂等返回同一地址）：%v", err)
+	first := currentSession()
+	if first == nil {
+		t.Fatal("Start 后应有一条进行中的会话")
 	}
-	if first != second {
-		t.Fatalf("重复 Start 应返回同一引导页地址：%q vs %q", first, second)
+	if _, err := Start(NewClient(), statePath); err != nil {
+		t.Fatalf("重复 Start 不应报错（应复用同一会话）：%v", err)
 	}
-	// 确认没有起第二个监听：老地址仍然只对应一个页面。
-	if _, err := http.Get(second); err != nil {
-		t.Fatalf("幂等返回的地址应可访问：%v", err)
+	if second := currentSession(); second != first {
+		t.Fatal("重复 Start 必须复用同一会话（换会话会丢掉已下发的 msgid 与失败提示）")
 	}
 }
 
@@ -766,13 +779,16 @@ func TestStartAfterSuccessYieldsFreshFlow(t *testing.T) {
 	if _, err := Start(NewClient(), statePath); err != nil {
 		t.Fatalf("Start 失败：%v", err)
 	}
-	if _, err := Login(NewClient(), "13800138000", "123456", testMsgID); err != nil {
+	if _, err := SendCode(NewClient(), "13800138000"); err != nil {
+		t.Fatalf("发验证码失败：%v", err)
+	}
+	if _, err := SubmitCode(NewClient(), "13800138000", "123456"); err != nil {
 		t.Fatalf("Login 失败：%v", err)
 	}
 	if _, err := Poll(NewClient(), statePath); err != nil {
 		t.Fatalf("Poll 应拿到结果：%v", err)
 	}
-	// 模拟 app.pollLogin 的 defer：登录结束后关掉引导页。
+	// 模拟 app.pollLogin 的 defer：登录结束后作废会话。
 	Shutdown()
 
 	u, err := Start(NewClient(), statePath)
@@ -782,8 +798,8 @@ func TestStartAfterSuccessYieldsFreshFlow(t *testing.T) {
 	if st := CurrentStatus(); st.Phase != PhasePending || st.HasSession {
 		t.Fatalf("新一轮应为干净的 pending 状态，实际 %s", st.String())
 	}
-	if _, err := http.Get(u); err != nil {
-		t.Fatalf("新引导页应可访问：%v", err)
+	if u != "" {
+		t.Fatalf("新一轮同样不得返回地址，实际 %q", u)
 	}
 }
 
@@ -799,7 +815,7 @@ func TestFullFlow(t *testing.T) {
 	if _, err := SendCode(NewClient(), "13800138000"); err != nil {
 		t.Fatalf("SendCode 失败：%v", err)
 	}
-	if _, err := Login(NewClient(), "13800138000", "123456", testMsgID); err != nil {
+	if _, err := SubmitCode(NewClient(), "13800138000", "123456"); err != nil {
 		t.Fatalf("Login 失败：%v", err)
 	}
 
@@ -854,27 +870,31 @@ func TestShutdownIdempotent(t *testing.T) {
 	Shutdown()
 }
 
-// TestCancelStopsGuideServer 取消后引导页必须真的关掉（端口不泄漏、页面不可再访问）。
-func TestCancelStopsGuideServer(t *testing.T) {
-	newFake(t, nil)
+// TestShutdownClearsSession 取消后会话必须真的作废（不再有「幽灵流程」接住后续提交）。
+//
+// R180 之后没有监听可关，能验的就是「会话没了」：currentSession() 为 nil、
+// 且 SendCode / SubmitCode 都立刻报「没有进行中的流程」，不触达上游。
+func TestShutdownClearsSession(t *testing.T) {
+	f := newFake(t, nil)
 	statePath := isolate(t)
-	u, err := Start(NewClient(), statePath)
-	if err != nil {
+	if _, err := Start(NewClient(), statePath); err != nil {
 		t.Fatalf("Start 失败：%v", err)
 	}
-	resp, err := http.Get(u)
-	if err != nil {
-		t.Fatalf("引导页应可访问：%v", err)
+	if currentSession() == nil {
+		t.Fatal("Start 后应有一条进行中的会话")
 	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if !strings.Contains(string(body), "登录 Loomy") {
-		t.Fatalf("引导页内容不符：%s", truncateForLog(string(body), 200))
-	}
-
 	Shutdown()
-	if _, err := http.Get(u); err == nil {
-		t.Fatal("Shutdown 后引导页必须不可访问（端口应已关闭）")
+	if currentSession() != nil {
+		t.Fatal("Shutdown 后会话必须清空")
+	}
+	if _, err := SendCode(NewClient(), "13800138000"); err == nil {
+		t.Fatal("会话已作废，SendCode 必须报错")
+	}
+	if _, err := SubmitCode(NewClient(), "13800138000", "123456"); err == nil {
+		t.Fatal("会话已作废，SubmitCode 必须报错")
+	}
+	if f.sentCount != 0 || f.checkCount != 0 {
+		t.Fatalf("作废后不得触达上游：sent=%d check=%d", f.sentCount, f.checkCount)
 	}
 }
 
@@ -885,61 +905,46 @@ func TestSendCodeNeedsFlow(t *testing.T) {
 	if _, err := SendCode(NewClient(), "13800138000"); err == nil {
 		t.Fatal("未 Start 时 SendCode 应报错")
 	}
-	if _, err := Login(NewClient(), "13800138000", "123456", testMsgID); err == nil {
-		t.Fatal("未 Start 时 Login 应报错")
+	if _, err := SubmitCode(NewClient(), "13800138000", "123456"); err == nil {
+		t.Fatal("未 Start 时 SubmitCode 应报错")
 	}
 }
 
-// TestGuidePageAPIFlow 直接打引导页的 HTTP 接口（用户实际的操作路径）。
-func TestGuidePageAPIFlow(t *testing.T) {
+// TestPanelSubmitFlow 面板弹层的真实操作路径：发码 → 输错码（就地重试）→ 输对码 → 成功。
+//
+// R180 之后面板调的是 SendCode / SubmitCode 这两个导出函数（internal/app 的两个
+// /api/login/loomy/* 端点只是它们的一层 HTTP 外壳），故这里直接驱动同一路径。
+func TestPanelSubmitFlow(t *testing.T) {
 	newFake(t, nil)
 	statePath := isolate(t)
-	u, err := Start(NewClient(), statePath)
-	if err != nil {
+	if _, err := Start(NewClient(), statePath); err != nil {
 		t.Fatalf("Start 失败：%v", err)
 	}
-	base := strings.TrimSuffix(u, guidePath)
 
-	post := func(path string, payload map[string]any) map[string]any {
-		raw, _ := json.Marshal(payload)
-		resp, err := http.Post(base+path, "application/json", strings.NewReader(string(raw)))
-		if err != nil {
-			t.Fatalf("POST %s 失败：%v", path, err)
-		}
-		defer resp.Body.Close()
-		var m map[string]any
-		if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
-			t.Fatalf("POST %s 响应不是 JSON：%v", path, err)
-		}
-		return m
+	// 1) 发验证码（msgid 只在服务端，不再回给 UI）。
+	msgid, err := SendCode(NewClient(), "13800138000")
+	if err != nil {
+		t.Fatalf("发验证码失败：%v", err)
 	}
-
-	// 1) 发验证码
-	sent := post(apiSendCodePath, map[string]any{"phone": "13800138000"})
-	if sent["ok"] != true {
-		t.Fatalf("发验证码失败：%+v", sent)
-	}
-	msgid, _ := sent["msgid"].(string)
 	if msgid != testMsgID {
-		t.Fatalf("msgid 不符：%v", sent["msgid"])
+		t.Fatalf("msgid 不符：%q", msgid)
 	}
-	if msg, _ := sent["message"].(string); strings.Contains(msg, "13800138000") {
-		t.Fatalf("回执里不该出现完整手机号：%s", msg)
+	// 提示文案里不得出现完整手机号（脱敏只在服务端做一次）。
+	if st := CurrentStatus(); st.Phone != "138****8000" {
+		t.Fatalf("状态里手机号应脱敏，实际 %q", st.Phone)
 	}
 
-	// 2) 验证码错误 → 就地报错、流程仍 pending
-	bad := post(apiLoginPath, map[string]any{"phone": "13800138000", "code": "000000", "msgid": msgid})
-	if bad["ok"] == true {
-		t.Fatalf("错误验证码不该成功：%+v", bad)
+	// 2) 验证码错误 → 就地报错、流程仍 pending。
+	if _, err := SubmitCode(NewClient(), "13800138000", "000000"); err == nil {
+		t.Fatal("错误验证码不该成功")
 	}
 	if _, err := Poll(NewClient(), statePath); err != ErrPending {
 		t.Fatalf("输错验证码后仍应 pending，实际 %v", err)
 	}
 
-	// 3) 正确验证码 → 成功 → Poll 可收尾
-	ok := post(apiLoginPath, map[string]any{"phone": "13800138000", "code": "123456", "msgid": msgid})
-	if ok["ok"] != true {
-		t.Fatalf("登录失败：%+v", ok)
+	// 3) 正确验证码 → 成功 → Poll 可收尾。
+	if _, err := SubmitCode(NewClient(), "13800138000", "123456"); err != nil {
+		t.Fatalf("登录失败：%v", err)
 	}
 	r, err := Poll(NewClient(), statePath)
 	if err != nil {
@@ -947,41 +952,6 @@ func TestGuidePageAPIFlow(t *testing.T) {
 	}
 	if r.AccessToken != testSession {
 		t.Fatalf("结果不符：%+v", r)
-	}
-}
-
-// TestGuidePageServesHTML 引导页是自包含 HTML（无外部资源，断网可显示）。
-func TestGuidePageServesHTML(t *testing.T) {
-	newFake(t, nil)
-	statePath := isolate(t)
-	u, err := Start(NewClient(), statePath)
-	if err != nil {
-		t.Fatalf("Start 失败：%v", err)
-	}
-	resp, err := http.Get(u)
-	if err != nil {
-		t.Fatalf("访问引导页失败：%v", err)
-	}
-	defer resp.Body.Close()
-	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/html") {
-		t.Fatalf("Content-Type 应为 text/html：%s", ct)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	html := string(body)
-	for _, want := range []string{"登录 Loomy", apiSendCodePath, apiLoginPath} {
-		if !strings.Contains(html, want) {
-			t.Errorf("引导页缺少 %q", want)
-		}
-	}
-	// 零外部资源：不得引用 http(s) 资源（否则断网白屏）。
-	for _, bad := range []string{`src="http`, `href="http`} {
-		if strings.Contains(html, bad) {
-			t.Errorf("引导页不得引用外部资源：%s", bad)
-		}
-	}
-	// 页面里绝不能出现 token 或密钥。
-	if strings.Contains(html, testSession) || strings.Contains(html, accessKeySecret) {
-		t.Error("引导页泄露了 token / 密钥")
 	}
 }
 
@@ -1002,7 +972,7 @@ func TestMaskedPhoneAndStatusNoToken(t *testing.T) {
 	if _, err := SendCode(NewClient(), "13800138000"); err != nil {
 		t.Fatalf("SendCode 失败：%v", err)
 	}
-	if _, err := Login(NewClient(), "13800138000", "123456", testMsgID); err != nil {
+	if _, err := SubmitCode(NewClient(), "13800138000", "123456"); err != nil {
 		t.Fatalf("Login 失败：%v", err)
 	}
 	s := CurrentStatus()
