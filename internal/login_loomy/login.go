@@ -10,15 +10,14 @@
 //
 // 两条路都靠 **HMAC-SHA1 签名**（`Authorization: account {ak}:{sig}`）鉴权，
 // 而签名密钥是随客户端分发的公开值（见 constants.go 的 accessKeySecret）。
-// 因此「浏览器登录」在本渠道的落地形态是：
+// 因此「浏览器登录」在本渠道的落地形态是**面板里的短信表单**（R180）：
 //
-//	Start()     → 返回一个**真实可达的登录引导页**（本机 loopback），并置会话为 pending
-//	              该页只做两件事：展示「在手机上完成 Loomy 登录」的说明 + 接收手机号并请求验证码
-//	              手机号里的验证码**由页面转发给本机后端**发起 SendCode（浏览器里没有短信到达）
-//	SendCode()  → 向讯飞账号服务下发短信验证码（真实验证码，发到用户手机）
-//	Login()     → 用「手机号 + 验证码 + msgid」换 session（这就是登录引导页表单提交的动作）
-//	Poll()      → 登录成功返回 Result（ErrPending 表示还在等）
-//	SaveAuth()  → 落盘 auths/loomy-<uid>.json（与「从本机客户端导入」同一形态）
+//	Start()      → 只建会话并置 pending，**不监听任何端口**（网关可能在手机/无桌面主机上，
+//	               用户在自己电脑上打开面板，本机 loopback 页面在他那边必然打不开）
+//	SendCode()   → 向讯飞账号服务下发短信验证码（真实验证码，发到用户手机），msgid 由服务端持有
+//	SubmitCode() → 用「手机号 + 验证码 + 服务端持有的 msgid」换 session
+//	Poll()       → 登录成功返回 Result（ErrPending 表示还在等）
+//	SaveAuth()   → 落盘 auths/loomy-<uid>.json（与「从本机客户端导入」同一形态）
 //
 // # 为什么不照抄 ofm 的做法
 //
@@ -29,20 +28,23 @@
 // 故本实现**只走短信验证码**这条官方真实可用的路（ofm 的短信路径同样是它的主推荐路径），
 // 并保留「从本机客户端导入」作为替代路径（internal/app/import_local.go）。
 //
-// # 为什么登录引导页是 loopback 而不是直接开 loomy 官网
+// # 为什么表单在面板里，而不是网关机上的 loopback 页面（R180）
 //
 // 短信验证码只能在本工具内发起（签名密钥与协议都在本工具里），官网登录页的验证码
-// 不会交给本工具。故引导页是**本工具的** loopback 页面：它承载手机号输入 + 验证码转发，
-// 用户实际收短信、填验证码的动作发生在手机上或页面里。
+// 不会交给本工具 ⇒ 表单必须是「我们的」UI。R180 之前这个 UI 是网关机上的
+// `127.0.0.1:<随机端口>` 引导页，隐含假设「面板与网关同机」；手机 Termux 网关 +
+// 电脑浏览器这个组合下用户必然打不开（127.0.0.1 指用户自己的电脑）。
+// 现在表单由面板承载、后端只暴露两个面板 API（`internal/app` 的 /api/login/loomy/*），
+// 面板本来就可达，于是任何部署形态都能用；也**不再有第二个 UI 路径**。
 //
 // 与调用方（internal/app）的契约（与 login_trae 同形）：
 //
 //	NewClient()                    → 登录用 HTTP client
-//	Start(client, statePath)       → 起引导页并返回地址
-//	SendCode(client, phone)        → 下发短信验证码，返回 msgid
-//	Login(client, phone, code, id) → 换 session（成功即进入 success）
+//	Start(client, statePath)       → 建会话（返回值恒为空串：没有可打开的 URL）
+//	SendCode(client, phone)        → 下发短信验证码，返回 msgid（仅服务端用）
+//	SubmitCode(client, phone, code)→ 换 session（成功即进入 success）
 //	Poll(client, statePath)        → ErrPending / Result / 终态 error
-//	Shutdown()                     → 关引导页（幂等）
+//	Shutdown()                     → 作废会话（幂等）
 //	SaveAuth(authDir, r)           → 落盘
 package login_loomy
 
@@ -50,7 +52,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -122,28 +123,53 @@ func SendCode(client *http.Client, phone string) (string, error) {
 	return s.sendCode(client, phone)
 }
 
-// Login 用「手机号 + 验证码 + msgid」换 session；成功后会话置为 success，由 Poll 取走。
+// SubmitCode 用「手机号 + 验证码」换 session；msgid 由服务端自持，调用方不必知道它。
 //
-// 这是登录引导页表单提交的动作。失败**不终止**流程（用户可能只是验证码输错，
-// 见 ofm loomy-wechat-login.ts:288-292 同款处理）：把原因回给页面让用户就地重试。
-func Login(client *http.Client, phone, code, msgid string) (Result, error) {
+// 这是面板弹层「登录」按钮的动作（R180 之前是引导页表单提交）。msgid 的三级兜底
+// 与「本次流程已结束」守卫都收在这里 —— UI 侧不做任何判定（它既看不到跨会话留存，
+// 也分不清「真没发过」与「服务端换了会话」）。
+//
+// 失败**不终止**流程（用户可能只是验证码输错）：把原因回给 UI 让用户就地重试；
+// 只有上游明确说 msgid 无效时才丢掉跨会话留存（留着只会每次撞同一个错）。
+func SubmitCode(client *http.Client, phone, code string) (Result, error) {
 	s := currentSession()
 	if s == nil {
 		return Result{}, errors.New("没有进行中的 Loomy 登录流程，请先在面板点「登录 Loomy」")
 	}
 	phone = strings.TrimSpace(phone)
 	code = strings.TrimSpace(code)
-	msgid = strings.TrimSpace(msgid)
 	if !phonePattern.MatchString(phone) {
 		return Result{}, errors.New("手机号格式不正确：请填 11 位中国大陆手机号")
 	}
 	if code == "" {
 		return Result{}, errors.New("请填写短信验证码")
 	}
-	if msgid == "" {
-		return Result{}, errors.New("请先点「获取验证码」（缺少 msgid）")
+
+	// msgid 三级兜底：① 本会话（同一流程内正常路径） ② 同一手机号跨会话留存
+	// （面板取消后重新发起、4 分钟 flowTTL 到点 —— 短信仍躺在用户手机上）。
+	msgid := s.storedMsgID()
+	if strings.TrimSpace(msgid) == "" {
+		msgid = lookupMsgID(phone)
 	}
-	return s.login(client, phone, code, msgid)
+	if strings.TrimSpace(msgid) == "" {
+		return Result{}, errors.New("本机没有查到这次验证码的下发记录，请点「获取验证码」重新获取")
+	}
+
+	// 面板已放弃本流程（Poll 取到失败/取消后 Shutdown 把 cur 置 nil）时，
+	// 弹层可能还开着。此时提交会真的换到可用 session，却再没人取走落盘 ——
+	// 「UI 说成功、账号没入库」，所以必须当场说清。
+	if !s.isCurrent() {
+		return Result{}, errors.New("本次登录流程已结束，请回面板重新点「添加账号 → Loomy」再试一次")
+	}
+
+	r, err := s.login(client, phone, code, msgid)
+	if err != nil {
+		if strings.Contains(err.Error(), "msgid") {
+			forgetMsgID(phone)
+		}
+		return Result{}, err
+	}
+	return r, nil
 }
 
 // ===========================================================================
@@ -201,15 +227,11 @@ type session struct {
 	result   Result
 	hasRes   bool // result 是否可被取走
 	sendDone bool // 本次流程是否已成功下发过验证码
-	// msgid 上一次成功下发的短信业务 id；**只存活在 loopback 引导页那侧时，刷新即丢**（#173 缺陷 B），
-	// 故服务端也留一份（它不是凭据，但也不向外广播，仅供同一引导页恢复）。
+	// msgid 上一次成功下发的短信业务 id；**只存活在 UI 侧时，刷新即丢**（#173 缺陷 B），
+	// 故服务端留一份（它不是凭据，也**不再回给 UI**：面板弹层提交时不带 msgid，见 R180）。
 	msgid   string
 	sendErr string // 非终态的「上次下发失败」提示
 
-	srv *http.Server
-	ln  net.Listener
-	// loginURL 是引导页地址。
-	loginURL string
 	// createdAt 用于 flowTTL 判定。
 	createdAt time.Time
 }
@@ -340,21 +362,6 @@ func (s *session) setFailed(msg string) {
 	s.ph, s.errMsg = PhaseFailed, msg
 }
 
-// close 关掉引导页（幂等）。
-func (s *session) close() {
-	if s == nil {
-		return
-	}
-	if s.srv != nil {
-		ctx, cancel := contextWithTimeout(time.Second)
-		defer cancel()
-		_ = s.srv.Shutdown(ctx)
-	}
-	if s.ln != nil {
-		_ = s.ln.Close()
-	}
-}
-
 var (
 	// curMu 保护 cur（仅 Start / Shutdown / Poll 的入口临界区）。
 	curMu sync.Mutex
@@ -371,23 +378,22 @@ func currentSession() *session {
 // NewClient 返回登录用 HTTP 客户端（与 login_trae / login_lobsterai 同形：30s 总超时兜底）。
 func NewClient() *http.Client { return &http.Client{Timeout: 30 * time.Second} }
 
-// Start 发起登录：起本机登录引导页（127.0.0.1 随机端口）并**立即**返回其地址。
+// Start 发起一条登录流程并**立即**返回。
 //
-// ⚠️ 绝不监听 0.0.0.0：引导页会接收手机号与验证码（并转发给上游），
-// 暴露到局域网等于把登录口交给同网段任何人。
+// 返回值恒为空串：表单由面板承载（R180），本包不监听任何端口，没有可打开的 URL。
+// 调用方（internal/app）据此让前端打开弹层，而不是 window.open。
 //
-// 重复调用是**幂等**的：已有一条进行中的流程时返回**同一个地址**而不是报错。
-// 原因见 TestStartRejectsConcurrent 的注释 —— 前端拿不到 auth_url 就不会开窗口，
-// 用户会被困在「有个活着的引导页但再也打不开它」的状态里。
+// 重复调用是**幂等**的：已有一条进行中的流程时复用同一会话而不是报错。
+// 原因：前端在用户连点「登录 Loomy」时不该拿到报错（那会让人以为流程坏了），
+// 也不该因此丢掉一个仍然有效的会话（msgid 与失败提示都挂在它身上）。
 //
 // statePath 与其它渠道一致用于落一次性登录状态；但本渠道的协议**不依赖**它
 // （没有回调里的 code 要跨进程比对），故只做「清掉上一轮残留」这一件事。
 func Start(_ *http.Client, statePath string) (string, error) {
 	curMu.Lock()
 	if cur != nil {
-		u := cur.loginURL
 		curMu.Unlock()
-		return u, nil
+		return "", nil
 	}
 	curMu.Unlock()
 
@@ -396,28 +402,13 @@ func Start(_ *http.Client, statePath string) (string, error) {
 		_ = os.Remove(statePath)
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", fmt.Errorf("无法监听本机登录引导页端口：%w", err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-
 	s := &session{ph: PhasePending, createdAt: time.Now()}
-	s.loginURL = fmt.Sprintf("http://127.0.0.1:%d%s", port, guidePath)
-	mux := http.NewServeMux()
-	mux.HandleFunc(guidePath, s.handleGuide)
-	mux.HandleFunc(apiSendCodePath, s.handleSendCode)
-	mux.HandleFunc(apiLoginPath, s.handleLogin)
-	mux.HandleFunc(apiStatusPath, s.handleStatus)
-	s.ln = ln
-	s.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 
 	curMu.Lock()
 	cur = s
 	curMu.Unlock()
 
-	go func() { _ = s.srv.Serve(ln) }()
-	// 到点自关：不让引导页比 app 的 loginTimeout 活得久（见 flowTTL 的注释）。
+	// 到点自关：不让会话比 app 的 loginTimeout 活得久（见 flowTTL 的注释）。
 	go func() {
 		t := time.NewTimer(flowTTL)
 		defer t.Stop()
@@ -428,8 +419,8 @@ func Start(_ *http.Client, statePath string) (string, error) {
 		}
 	}()
 
-	log.Printf("loomy 登录：已启动本机登录引导页（端口 %d），等待用户完成短信验证码登录", port)
-	return s.loginURL, nil
+	log.Printf("loomy 登录：会话已建立，等待用户在面板里完成短信验证码登录")
+	return "", nil
 }
 
 // Poll 取一次登录结果：未完成返回 ErrPending；成功返回 Result（**只返回一次**）；失败返回终态错误。
@@ -471,7 +462,7 @@ func Poll(_ *http.Client, _ string) (Result, error) {
 	}
 }
 
-// Shutdown 关掉引导页并作废会话（幂等：无会话、已结束都不报错）。
+// Shutdown 作废会话（幂等：无会话、已结束都不报错）。
 func Shutdown() {
 	curMu.Lock()
 	s := cur
@@ -485,7 +476,6 @@ func Shutdown() {
 		s.ph = PhaseCancelled
 	}
 	s.mu.Unlock()
-	s.close()
 }
 
 // ===========================================================================

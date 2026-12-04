@@ -245,6 +245,36 @@
   </div>
 </div>
 
+<!-- Loomy 短信登录弹层（R180）：表单由面板承载。
+     以前是网关机上的 127.0.0.1 引导页 —— 手机/远程网关下用户在自己电脑上根本打不开。
+     这里只做三件事：收手机号 → 请求验证码 → 提交验证码；msgid 与校验全在服务端。 -->
+<div class="overlay hidden" id="loomyOverlay">
+  <div class="modal">
+    <div class="modal-title">添加 Loomy 账号</div>
+    <div class="modal-body">
+      <div class="hint">用手机号接收短信验证码完成登录。凭据只保存在本工具里；Loomy 登录态约 14 天到期，届时需重新登录。</div>
+      <div class="cfg-row">
+        <label for="loomyPhone">手机号</label>
+        <div class="row">
+          <input class="input grow" id="loomyPhone" type="tel" inputmode="numeric" maxlength="11"
+                 autocomplete="off" placeholder="11 位手机号">
+          <button class="btn small primary" id="btnLoomySend">获取验证码</button>
+        </div>
+      </div>
+      <div class="cfg-row">
+        <label for="loomyCode">短信验证码</label>
+        <input class="input" id="loomyCode" type="text" inputmode="numeric" maxlength="6"
+               autocomplete="one-time-code" placeholder="6 位验证码">
+      </div>
+      <div class="hint" id="loomyMsg"></div>
+      <div class="login-buttons">
+        <button class="btn small primary" id="btnLoomySubmit">登录</button>
+        <button class="btn small danger" id="btnLoomyCancel">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- 智谱清言登录弹层（自动捕获 Cookie；手工粘贴为兜底） -->
 <div class="overlay hidden" id="glmOverlay">
   <div class="modal modal-wide">

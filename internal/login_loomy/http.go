@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -331,6 +332,10 @@ func deriveUID(session string) string {
 	}
 	return "loomy_" + session
 }
+
+// sessionLikePattern 匹配「像 Loomy session 的串」（32~64 位连续 hex），用于日志脱敏。
+// 见 redact。
+var sessionLikePattern = regexp.MustCompile(`\b[0-9a-fA-F]{32,64}\b`)
 
 // redact 从文案里抹掉任何 32 位 hex 串（Loomy session 的形态）。
 //

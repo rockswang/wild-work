@@ -2353,10 +2353,11 @@ function promptLogin(channel) {
       return;
     }
     if (channel === "loomy") {
-      // Loomy 的机制与小浣熊不同：不拉浏览器、不捕获凭据，而是由本工具起一个本机登录引导页，
-      // 用户在页面里填手机号 + 短信验证码（见 internal/login_loomy）。
+      // Loomy 的机制与小浣熊不同：不拉浏览器、不捕获凭据，而是由本工具在**面板里**弹一个
+      // 短信表单（R180：以前是网关机上的 127.0.0.1 引导页，跨机/手机网关下用户打不开），
+      // 用户在弹层里填手机号 + 短信验证码（见 internal/login_loomy）。
       // 另外它**没有 refresh 端点**，所以不存在「互踢 / 自动续期」那一段说明。
-      $("lcMsg").innerHTML = `点击「登录${name}」会打开一个<b>本机登录页</b>（地址在你的电脑上，不经过本工具的服务器），`
+      $("lcMsg").innerHTML = `点击「登录${name}」会在<b>本面板里</b>打开一个短信登录弹层，`
         + `请在其中输入手机号、接收并填写短信验证码，登录完成后本工具会自动保存账号。`
         + `<div class="glm-warn" style="margin-top:10px">`
         + `<div class="glm-warn-title">⚠️ 关于登录有效期</div>`
@@ -2518,6 +2519,10 @@ async function startLogin(channel, accountLabel, proxy) {
     // 等凭据换回来再随账号落盘 —— 所以必须带在 start 上，而不是落盘之后再补。
     const r = await api("/api/login/start", { channel, account_label: accountLabel || "", proxy: proxy || "" });
     const url = r.auth_url;
+    // Loomy（R180）：表单由面板承载，auth_url 恒为空 ⇒ 必须在「无链接」判定**之前**分流。
+    // ⚠️ 必须同时起轮询：账号是后端在 pollLogin 里落盘并刷新的，前端不起轮询就永远停在
+    // 「正在保存账号…」（真机踩到：账号已入库、面板不刷新、弹层不关）。
+    if (channel === "loomy") { openLoomyDialog(); startLoginPoll(); return; }
     if (!url) { toast("无法获取登录链接"); return; }
     $("loginTitle").textContent = `添加 ${chLabel(channel)} 账号`;
     // 三种情形（顺序即优先级）：
@@ -2529,13 +2534,6 @@ async function startLogin(channel, accountLabel, proxy) {
     if (r.backend_opened) {
       $("loginMsg").textContent = `已为你打开一个**无痕窗口**，请在其中完成 ${chLabel(channel)} 登录；`
         + `登录完成后无需任何操作，本工具会自动添加账号。`;
-    } else if (channel === "loomy") {
-      // Loomy 与 ② 相反：后端**不**拉浏览器，返回的是本机登录引导页地址，
-      // 必须由前端 window.open 打开（见 internal/login_loomy）。它也不「捕获凭据」——
-      // 用户在引导页里填手机号 + 短信验证码，后端据此换 session。
-      $("loginMsg").textContent = `已为你打开 Loomy 登录页，请在其中输入手机号并填写短信验证码；`
-        + `登录完成后本工具会自动添加账号。登录态约 14 天后到期，届时需重新登录。`;
-      window.open(url, "_blank", "noopener,noreferrer");
     } else if (hasWebLogin(channel)) {
       $("loginMsg").textContent = `已为你打开一个独立的浏览器窗口，请在其中完成${chLabel(channel)}登录；`
         + `登录完成后无需任何操作，本工具会自动捕获凭据并添加账号。`;
@@ -2678,6 +2676,84 @@ async function submitCallback() {
   }
 }
 
+// ---------- Loomy 短信登录弹层（R180） ----------
+// 表单在面板里，而不是网关机上的 127.0.0.1 引导页：面板本来就可达（局域网/远程/手机网关都行），
+// 而 127.0.0.1 在用户那台电脑上指向用户自己。msgid 全程只在服务端，前端不持有也不回传。
+let loomySendTimer = null;
+
+function openLoomyDialog() {
+  $("loomyPhone").value = "";
+  $("loomyCode").value = "";
+  $("loomyMsg").textContent = "";
+  $("btnLoomySend").disabled = false;
+  $("btnLoomySend").textContent = "获取验证码";
+  $("btnLoomySubmit").disabled = false;
+  $("loomyOverlay").classList.remove("hidden");
+  $("loomyPhone").focus();
+}
+
+function loomyDigits(el) { return (el.value || "").replace(/\D/g, ""); }
+
+function loomySendCode() {
+  const phone = loomyDigits($("loomyPhone"));
+  if (phone.length !== 11) { $("loomyMsg").textContent = "请输入 11 位手机号"; return; }
+  $("btnLoomySend").disabled = true;
+  // 发码在途时锁住「登录」：否则用户抢在回包前提交，服务端还没有 msgid，
+  // 会被误报成「没有下发记录」（引导页时代就踩过这个坑，R128）。
+  $("btnLoomySubmit").disabled = true;
+  $("loomyMsg").textContent = "正在发送验证码…";
+  api("/api/login/loomy/send_code", { phone })
+    .then((res) => {
+      $("loomyMsg").textContent = res.message || "验证码已发送";
+      $("loomyCode").focus();
+      let left = 60;
+      clearInterval(loomySendTimer);
+      loomySendTimer = setInterval(() => {
+        left -= 1;
+        if (left <= 0) {
+          clearInterval(loomySendTimer); loomySendTimer = null;
+          $("btnLoomySend").disabled = false;
+          $("btnLoomySend").textContent = "获取验证码";
+          return;
+        }
+        $("btnLoomySend").textContent = `${left}s 后重发`;
+      }, 1000);
+    })
+    .catch((e) => { $("loomyMsg").textContent = e.message || "验证码发送失败"; })
+    .finally(() => { $("btnLoomySubmit").disabled = false; });
+}
+
+function loomySubmit() {
+  const phone = loomyDigits($("loomyPhone"));
+  const code = loomyDigits($("loomyCode"));
+  if (phone.length !== 11) { $("loomyMsg").textContent = "请输入 11 位手机号"; return; }
+  if (!code) { $("loomyMsg").textContent = "请输入短信验证码"; return; }
+  $("btnLoomySubmit").disabled = true;
+  $("loomyMsg").textContent = "正在登录…";
+  // 「有没有发过验证码」不在前端判：服务端持有 msgid（含跨会话留存），前端也看不到它。
+  api("/api/login/loomy/submit", { phone, code })
+    .then((res) => {
+      if (res.ok) {
+        $("loomyMsg").textContent = res.message || "登录成功，正在保存账号…";
+        return; // 收尾由 /api/state 的 login_busy 轮询统一做（它会把弹层关掉）
+      }
+      $("loomyMsg").textContent = res.message || "登录失败，请重试";
+    })
+    .catch((e) => { $("loomyMsg").textContent = e.message || "登录失败，请重试"; })
+    .finally(() => { $("btnLoomySubmit").disabled = false; });
+}
+
+function bindLoomyDialog() {
+  $("btnLoomySend").onclick = loomySendCode;
+  $("btnLoomySubmit").onclick = loomySubmit;
+  $("btnLoomyCancel").onclick = () => {
+    $("loomyOverlay").classList.add("hidden");
+    // 取消要通知后端收尾（否则会话与 4 分钟计时器白留着，卡片会一直显示「登录中」）。
+    api("/api/login/cancel", {}).catch(() => {});
+    stopLoginPoll();
+  };
+}
+
 // 登录轮询
 let loginPoll = null;
 function startLoginPoll() {
@@ -2688,6 +2764,8 @@ function startLoginPoll() {
       if (!st.login_busy) {
         stopLoginPoll();
         $("loginOverlay").classList.add("hidden");
+        // Loomy 的短信弹层同样要收尾（它不依赖 loginOverlay）。
+        $("loomyOverlay").classList.add("hidden");
         // 后端在 login_error 里回传终态失败（超时/回调不可用/兑换失败）；
         // 拿不到就是真的成功了。
         if (st.login_error) {
@@ -4736,6 +4814,7 @@ function bind() {
   $("btnCopyUrl").onclick = copyUrl;
   $("btnSubmitCallback").onclick = submitCallback;
   $("btnCancelLogin").onclick = cancelLogin;
+  bindLoomyDialog(); // Loomy 短信登录弹层（R180：表单在面板里，不再 window.open 本机引导页）
   $("btnRefreshFees").onclick = refreshFees;
   // 模型查找面板（纯前端）：入口按钮 + 关闭 + 输入即过滤 + 结果点击复制完整 ID。
   $("btnModelSearch").onclick = openModelSearch;

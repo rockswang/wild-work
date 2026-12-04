@@ -938,7 +938,7 @@ func init() {
 		// 本机回调存活 10m（flowTTL）比通用 loginTimeout（5m）长；超时上限对齐该包，
 		// 否则用户还在授权页时就被放弃、回调口已关，浏览器跳回只会「连接被拒」。
 		pollTimeout: logincodearts.FlowTTL,
-	} // Loomy：本机引导页 + 短信验证码，持有 127.0.0.1 监听端口。
+	} // Loomy：短信验证码登录，表单由面板承载（R180，不监听任何端口）。
 	loginFlows[provider.Loomy] = &loginFlow{
 		Start:    loginloomy.Start,
 		Poll:     wrapPoll(loginloomy.Poll, loginloomy.ErrPending, func(a *App, r loginloomy.Result) error { a.completeLoomyLogin(r); return nil }),
@@ -4981,6 +4981,59 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			"manual_callback": manualCallbackKind(kind),
 		})
 	})
+	// Loomy 短信登录（R180）：表单由**面板**承载，后端不再起本机回环引导页。
+	//
+	// 为什么：网关可能跑在手机/Termux 或无桌面主机上，用户在自己电脑上打开面板 ——
+	// 那时任何 `127.0.0.1:<port>` 页面都指向用户自己的机器，必然打不开（旧实现正是如此）。
+	// 面板本来就可达，于是把「收手机号 / 发验证码 / 提交验证码」搬成这两个端点；
+	// msgid 与三级兜底全部留在服务端（R128），前端既不持有也不回传。
+	//
+	// 鉴权两道：① 走 guardMux，面板设了密码就要求会话；② 再拒「非环回监听却没设密码」——
+	// 手改 config.json 能绕过 SetListen 的准入，而这两个端点会替用户发短信、试验证码，
+	// 不能靠「同网段都是自己人」。
+	loomySMSAllowed := func(w http.ResponseWriter) bool {
+		a.mu.Lock()
+		pass, listen := strings.TrimSpace(a.cfg.AdminPass), a.cfg.Listen
+		a.mu.Unlock()
+		if pass != "" || listen.IsLoopback() {
+			return true
+		}
+		apiError(w, http.StatusConflict, "面板监听在非环回地址且未设置管理密码：短信登录会替任何人向任意手机号发验证码，请先在设置里保存管理密码")
+		return false
+	}
+	mux.HandleFunc("POST /api/login/loomy/send_code", func(w http.ResponseWriter, r *http.Request) {
+		if !loomySMSAllowed(w) {
+			return
+		}
+		var req struct {
+			Phone string `json:"phone"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		// msgid 刻意不回给前端：它是服务端状态，回出去只会多一个泄露面（R180）。
+		if _, err := loginloomy.SendCode(newLoginClient(provider.Loomy), strings.TrimSpace(req.Phone)); err != nil {
+			// 失败**不置终态**（#173）：用户可就地重试，故回 200 + ok=false，与弹层「重试」一致。
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "验证码已下发，请查收手机短信（5 分钟内有效）"})
+	})
+	mux.HandleFunc("POST /api/login/loomy/submit", func(w http.ResponseWriter, r *http.Request) {
+		if !loomySMSAllowed(w) {
+			return
+		}
+		var req struct {
+			Phone string `json:"phone"`
+			Code  string `json:"code"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if _, err := loginloomy.SubmitCode(newLoginClient(provider.Loomy), strings.TrimSpace(req.Phone), strings.TrimSpace(req.Code)); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+			return
+		}
+		// 成功：凭据由 Start 时就起的 pollLogin 取走并落盘，这里只回执（前端继续看 /api/state）。
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "登录成功，正在保存账号…"})
+	})
+
 	// 手动提交授权回调地址（回环回调渠道的远程/局域网兜底）。
 	//
 	// 背景：回环回调五渠道的回调地址都写死 127.0.0.1/localhost——
