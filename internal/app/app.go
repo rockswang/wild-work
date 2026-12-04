@@ -71,7 +71,7 @@ import (
 )
 
 // Version 版本号。
-const Version = "2.15.0"
+const Version = "2.15.1"
 
 const (
 	loginTimeout   = 5 * time.Minute

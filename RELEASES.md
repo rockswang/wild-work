@@ -4438,3 +4438,23 @@ ledger/stats 文件，而 `App.Close()` 原先不等它收尾 —— Windows 上
 - `go build ./... && go vet ./...` 全绿；`go test ./...` 85 个包全通过；`node scripts/ui-static-check.mjs` 全通过。
 - 新增回归：`internal/deepai` 71 例（头族/机器指纹/形状兜底只重试一次/分类全表 14 行/`/theos` 字符串与负余额/静默锁/`(uid,model)` 短路/流式改写与截断不补 `[DONE]`/出口解析与 NO_PROXY/目录剔除 responses-only）、`internal/teleagent` 19 例（签名向量/分类顺序/JWT/本地模型 400/积分合并与最早到期/签到三态/refresh 轮换）、`internal/login_*` 与 `internal/app` 的登录落盘与重载守卫、`internal/codearts` 的出站 id 与 developer role、`internal/loomy` 的归因头稳定性与作用域、`internal/scheduler` 的 access-only 保活。
 - **上游请求纪律（§0.1）**：本版本对上游的实测仅限 fork 作者已记录的单发定性（DeepAI 全部「未实证」项已在决议条目点名；TeleAgent 的签名与 refresh 协议来自参考实现、未抓包），本轮合入**未新增任何真实上游请求**。
+
+# wild-work v2.15.1
+
+## 修复
+
+- **Loomy 短信登录表单改由面板承载（R180，合入 PR #243）**。网关跑在手机 Termux / 远程主机（监听 `0.0.0.0:7863`）时，从另一台电脑打开面板添加 Loomy，点「登录」新标签页必然打不开 —— 旧实现由 `internal/login_loomy` 的 `Start` 用 `net.Listen("tcp","127.0.0.1:0")` 在**网关机**起登录引导页并把 `http://127.0.0.1:<port>/` 当 `auth_url` 回给前端，而 `window.open` 解析出的 `127.0.0.1` 是**用户那台电脑**的环回口，那里没有监听 ⇒ 该渠道整体不可添加；已有账号 14 天到期后也没有重登入口。
+  - `Start` 不再监听任何端口、返回值恒为空串（幂等复用同一会话，保留 4 分钟 `flowTTL` 与 R128 的 msgid 服务端持有）；删除 `guide.go`（引导页 HTML + 三个 handler）。
+  - 两个动作变成面板端点 `POST /api/login/loomy/send_code`、`POST /api/login/loomy/submit`（走 `guardMux` 继承面板鉴权；msgid 全程只在服务端、**不回给前端**）；新增导出 `SubmitCode(phone, code)` 承载 msgid 三级兜底与 `isCurrent` 守卫。
+  - 前端换成面板弹层（手机号 / 验证码 / 获取验证码 60s 倒计时 / 登录 / 取消），并**同时起 `startLoginPoll()`**（账号由后端 `pollLogin` 落盘刷新，不轮询就永远停在「正在保存账号…」）；取消时调 `/api/login/cancel` 收尾。
+  - **安全硬闸**：这两个端点会替任何人向任意手机号发短信、试验证码，故「非环回监听 **且** 未设 `admin_password`」⇒ `409` 要求先设密码（手改 `config.json` 能绕过 `SetListen` 的准入，故在端点处再挡一次）。
+
+## 说明
+
+- 本版本为 R180 的补丁发版，无其它行为变更；`AGENTS.md` 索引与 `docs/决议项.md` 范围标记同步为 **R1–R180**。
+
+## 验证
+
+- `go build ./... && go vet ./...` 全绿；`go test ./...`（全部包）全通过；`node scripts/ui-static-check.mjs` 全通过。
+- 新增回归：`internal/login_loomy` 12 例（下发失败就地重试 / 提交不传 msgid / 状态不含 msgid 与凭据 / 收尾后提交拒绝且不触上游 / 跨会话 msgid / 无记录本地拒 / 字段变体 / 信封 code 非白名单 / 顶层 msgid / 缺 msgid 报协议 / desc 透传 / 已取消会话不复活）+ `internal/app/loomy_login_api_test.go` 4 例（路由注册 / 非法号码本地拒 / 409 硬闸 / 未登录 401）+ `scripts/ui-static-check.mjs`（不再 `window.open` / 必须起轮询 / 弹层三件套 / 只发手机号+验证码 / 取消通知后端）。
+- **上游请求纪律（§0.1）**：本轮合入未新增任何真实上游请求（真机验证为 fork 作者在手机网关上的既有记录）。
