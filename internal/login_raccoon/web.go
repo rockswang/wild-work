@@ -133,90 +133,124 @@ func StartWebLogin(onSaved func(Result)) (*WebSession, error) {
 	}
 
 	s := &WebSession{browser: browser, cancel: cancel, status: "pending"}
+	go waitForRaccoonLogin(ctx, s, onSaved)
+	return s, nil
+}
 
-	go func() {
-		defer cancel()
-		defer func() {
-			if cerr := browser.Close(); cerr != nil {
-				log.Printf("raccoon 网页版登录：关闭浏览器失败: %v", cerr)
-			}
-		}()
+// StartBrowserLogin 接管一个**已在运行**的浏览器（endpoint 形如 http://127.0.0.1:9222，
+// 必须带 --remote-debugging-port 启动），在其中开一个小浣熊登录页标签，等用户登录完成后
+// 经 CDP 捕获 `xhx_token`（与 StartWebLogin 同一套判据与换取逻辑）。
+// 适用场景：网关跑在无桌面环境（WSL/NAS/docker），用户日常浏览器在另一台机器上。
+// attached 模式下 Close 只解引用、绝不关用户的浏览器（internal/cdp 的既定语义）。
+func StartBrowserLogin(endpoint string, onSaved func(Result)) (*WebSession, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), LoginTimeout+2*time.Minute)
 
+	browser, err := cdp.Attach(ctx, endpoint)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+
+	s := &WebSession{browser: browser, cancel: cancel, status: "pending"}
+
+	// 开标签页失败不算致命：用户可能已经手动打开了登录页（与 comate 同口径）。
+	if _, oerr := browser.OpenTab(ctx, WebLoginURL); oerr != nil {
+		log.Printf("raccoon 浏览器登录：开标签页失败 endpoint=%s err=%v", endpoint, oerr)
+		log.Printf("raccoon 浏览器登录：如果没看到登录页，请手动打开 %s", WebLoginURL)
+	} else {
+		log.Printf("raccoon 浏览器登录：已在你的浏览器里打开登录页，等待登录完成…")
+	}
+
+	go waitForRaccoonLogin(ctx, s, onSaved)
+	return s, nil
+}
+
+// waitForRaccoonLogin 轮询浏览器 Cookie 等待登录完成（StartWebLogin 与 StartBrowserLogin
+// 共用的唯一实现——两条路径只差浏览器怎么来的，捕获/换取/判据完全一致，不得各写一份）。
+func waitForRaccoonLogin(ctx context.Context, s *WebSession, onSaved func(Result)) {
+	browser := s.browser
+	defer s.cancel()
+	defer func() {
+		if cerr := browser.Close(); cerr != nil {
+			// attached 模式（接管用户浏览器）Close 只解引用，不会报错也不会关浏览器；
+			// Launch 模式这里会关掉临时浏览器并清理 profile。
+			log.Printf("raccoon 网页版登录：关闭浏览器失败: %v", cerr)
+		}
+	}()
+	if !browser.Attached() {
 		log.Printf("raccoon 网页版登录：已拉起浏览器（端口 %d），等待用户登录…", browser.Port())
+	}
 
-		deadline := time.Now().Add(LoginTimeout)
-		var lastTok string
-		var lastErr error
-		sawVisitor := false
+	deadline := time.Now().Add(LoginTimeout)
+	var lastTok string
+	var lastErr error
+	sawVisitor := false
 
-		for time.Now().Before(deadline) {
-			select {
-			case <-ctx.Done():
-				s.setStatus("cancelled", nil)
-				log.Printf("raccoon 网页版登录：已取消")
-				return
-			default:
-			}
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			s.setStatus("cancelled", nil)
+			log.Printf("raccoon 网页版登录：已取消")
+			return
+		default:
+		}
 
-			tok, werr := currentRefreshToken(ctx, browser)
-			if werr != nil {
-				lastErr = werr
-			} else if tok != "" && tok != lastTok {
-				lastTok = tok
-				// 登录判据：新版访客态**不写** `xhx_token`（2026-10-15 实测），故 cookie 出现
-				// 即视为登录完成。旧版靠 JWT `owner_type==users` 区分访客，但新版 JWT 已是标准
-				// OIDC（sid/ver/iss/sub/aud/exp/nbf/iat/jti，**无 owner_type**）——故仅当上游
-				// **显式**声明 visitors 时才拒绝，缺省即放行。
-				if ot := jwtOwnerType(tok); ot != "" && ot != ownerTypeUsers {
-					// 访客凭据：用户尚未登录，继续等
-					if !sawVisitor {
-						sawVisitor = true
-						log.Printf("raccoon 网页版登录：当前为访客凭据（用户尚未登录），继续等待…")
-					}
+		tok, werr := currentRefreshToken(ctx, browser)
+		if werr != nil {
+			lastErr = werr
+		} else if tok != "" && tok != lastTok {
+			lastTok = tok
+			// 登录判据：新版访客态**不写** `xhx_token`（2026-10-15 实测），故 cookie 出现
+			// 即视为登录完成。旧版靠 JWT `owner_type==users` 区分访客，但新版 JWT 已是标准
+			// OIDC（sid/ver/iss/sub/aud/exp/nbf/iat/jti，**无 owner_type**）——故仅当上游
+			// **显式**声明 visitors 时才拒绝，缺省即放行。
+			if ot := jwtOwnerType(tok); ot != "" && ot != ownerTypeUsers {
+				// 访客凭据：用户尚未登录，继续等
+				if !sawVisitor {
+					sawVisitor = true
+					log.Printf("raccoon 网页版登录：当前为访客凭据（用户尚未登录），继续等待…")
+				}
+			} else {
+				// 真实账号：用 refresh 换取新令牌（同时校验有效）
+				access, refresh, verr := raccoon.New().RefreshWithToken(tok)
+				if verr != nil {
+					lastErr = verr
+					log.Printf("raccoon 网页版登录：换取令牌失败: %v", verr)
 				} else {
-					// 真实账号：用 refresh 换取新令牌（同时校验有效）
-					access, refresh, verr := raccoon.New().RefreshWithToken(tok)
-					if verr != nil {
-						lastErr = verr
-						log.Printf("raccoon 网页版登录：换取令牌失败: %v", verr)
-					} else {
-						r := Result{
-							AccessToken:  access,
-							RefreshToken: refresh,
-							ExpiresAt:    jwtExp(access),
-						}
-						log.Printf("raccoon 网页版登录：已捕获账号 uid=%s", jwtName(access))
-						s.mu.Lock()
-						s.result, s.status = r, "success"
-						s.mu.Unlock()
-						if onSaved != nil {
-							onSaved(r)
-						}
-						return
+					r := Result{
+						AccessToken:  access,
+						RefreshToken: refresh,
+						ExpiresAt:    jwtExp(access),
 					}
+					log.Printf("raccoon 网页版登录：已捕获账号 uid=%s", jwtName(access))
+					s.mu.Lock()
+					s.result, s.status = r, "success"
+					s.mu.Unlock()
+					if onSaved != nil {
+						onSaved(r)
+					}
+					return
 				}
 			}
-
-			select {
-			case <-ctx.Done():
-				s.setStatus("cancelled", nil)
-				return
-			case <-time.After(2 * time.Second):
-			}
 		}
 
-		msg := "等待登录超时"
-		switch {
-		case sawVisitor:
-			msg = "等待登录超时：检测到访客凭据，但未检测到已登录的真实账号。请确认已在弹出的浏览器窗口中完成登录（扫码/手机号/微信）"
-		case lastErr != nil:
-			msg = fmt.Sprintf("等待登录超时：%v", lastErr)
+		select {
+		case <-ctx.Done():
+			s.setStatus("cancelled", nil)
+			return
+		case <-time.After(2 * time.Second):
 		}
-		s.setStatus("failed", errors.New(msg))
-		log.Printf("raccoon 网页版登录：%s", msg)
-	}()
+	}
 
-	return s, nil
+	msg := "等待登录超时"
+	switch {
+	case sawVisitor:
+		msg = "等待登录超时：检测到访客凭据，但未检测到已登录的真实账号。请确认已在浏览器窗口中完成登录（扫码/手机号/微信）"
+	case lastErr != nil:
+		msg = fmt.Sprintf("等待登录超时：%v", lastErr)
+	}
+	s.setStatus("failed", errors.New(msg))
+	log.Printf("raccoon 网页版登录：%s", msg)
 }
 
 // currentRefreshToken 读一次当前 profile 的 xhx_token（无则空串）。

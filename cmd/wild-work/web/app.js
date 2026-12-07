@@ -1468,6 +1468,11 @@ function acctParts(a) {
     // 账号级签到暂停：只停该账号的签到，不影响对话与余额刷新。
     // 刻意放在签到状态标签旁、用文字——顶部操作行的 ⏸ 是「停用整个账号」，
     // 放那里会误读。无签到活动的渠道不显示。
+    // 小浣熊新手任务入口（首次电脑端/手机端登录奖励，各 3000 分）：
+    // 仅 raccoon 渠道显示；其余渠道无此概念。
+    const onboardingBtn = a.group === "raccoon"
+      ? `<button class="checkin-toggle" title="查看/领取新手任务（首次电脑端与手机端登录奖励，各 3000 分）" onclick="openRaccoonOnboarding('${a.uid}')">新手任务</button>`
+      : "";
     const pauseBtn = noCheckin ? "" : a.checkin_disabled
       ? `<button class="checkin-toggle on" title="恢复该账号的定时与手动签到" onclick="toggleCheckinPaused('${a.uid}', false)">恢复签到</button>`
       : `<button class="checkin-toggle" title="暂停该账号的定时与手动签到（不影响对话与余额刷新）" onclick="toggleCheckinPaused('${a.uid}', true)">暂停签到</button>`;
@@ -1577,7 +1582,7 @@ function acctParts(a) {
       // 默认收起的「不适用」账号：渲染时就带 hidden（而不是等 applyAcctFilter），
       // 首帧不会先闪一排「不适用」再消失；applyAcctFilter 后续负责保持同步。
       naHidden: !showNoCredit && isVirtualAcct(a),
-      tags: `${coolingTag}${disabledTag}${sessionDeadTag}${missingRTTag}${checkinTag}${pauseBtn}`,
+      tags: `${coolingTag}${disabledTag}${sessionDeadTag}${missingRTTag}${checkinTag}${pauseBtn}${onboardingBtn}`,
     };
 }
 
@@ -2331,6 +2336,27 @@ function promptLogin(channel) {
   if (hasWebLogin(channel)) {
     pendingAction = "login";
     $("lcTitle").textContent = "添加 " + name + " 账号";
+    if (channel === "raccoon") {
+      // 小浣熊：主按钮走「授权链接 + 粘贴回调」（startRaccoonLoginEntry）——
+      // 登录发生在用户自选的浏览器实例里，多账号互不挤登录态；网关无桌面也能用。
+      // 次按钮回退「从客户端导入」。
+      $("lcMsg").innerHTML = `点击「登录小浣熊」会生成一条<b>一次性授权链接</b>：把它粘贴到`
+        + `<b>任意浏览器实例</b>（新开窗口 / 无痕窗 / 独立 profile 均可）打开并登录，`
+        + `登录后把地址栏里 <code>office-raccoon://</code> 开头的整条 URL 复制回来提交即可。`
+        + `<div class="glm-warn" style="margin-top:10px">`
+        + `<div class="glm-warn-title">⚠️ 多账号必读</div>`
+        + `每个浏览器实例只保留一个小浣熊登录态：<b>换新实例登录新账号</b>，`
+        + `不会挤掉已登录账号（同一实例里登第二个号才会互踢）。`
+        + `登录发生在这条链接指向的实例里，与网关是否在无桌面环境无关。`
+        + `</div>`
+        + `也可以改用「从客户端导入」：直接读取本机已登录客户端的凭据。`;
+      $("btnLoginConfirm").textContent = "登录小浣熊";
+      altBtn.textContent = "从客户端导入";
+      altBtn.classList.remove("hidden");
+      altBtn.onclick = () => { pendingAction = "import"; confirmLogin(); };
+      $("loginConfirmOverlay").classList.remove("hidden");
+      return;
+    }
     if (channel === "teleagent") {
       // TeleAgent：CDP 捕获官方网页登录后的 operationToken（internal/login_teleagent）。
       // 桌面端 X-Token 粘贴保留为兜底：桌面 token 用系统钥匙串加密，本工具不读取。
@@ -2507,6 +2533,11 @@ async function startLogin(channel, accountLabel, proxy) {
   // 否则 ⟳ 会打 /api/login/start 并报 unknown login provider（死按钮）。
   if (isModelScopeCh(channel)) return promptLogin(channel);
   if (channel === "chatgpt") return promptLogin(channel);
+  // 小浣熊是「授权链接 + 粘贴回调」（startRaccoonLinkLogin）或 CDP 接管
+  // （startRaccoonBrowser）：两者都不走 /api/login/start 的后端编排 ——
+  // 那条链会让后端在网关机上拉浏览器（无桌面环境必然报"未找到 Edge/Chrome"）。
+  // 必须在打 /api/login/start **之前**分派，否则请求已经发出去、后端已经报错。
+  if (channel === "raccoon") return startRaccoonLoginEntry();
   // 渠道分派：OfficeAce 是**两步**流程（华为云授权码 + 云端轮询捕获），专属入口是
   // startOfficeAceWebLogin（→ POST /api/login/officeace_auto）。它与下面
   // `POST /api/login/start` 的形态不同——后者一次调用就返回 auth_url，且后端
@@ -2664,6 +2695,15 @@ function copyUrl() {
 async function submitCallback() {
   const url = ($("lcCallbackUrl").value || "").trim();
   if (!url) { toast("请先粘贴浏览器地址栏里的完整 URL"); return; }
+  // 小浣熊判定不依赖 pendingChannel（它可能被中途的其它点击改写导致提交静默走错通道）：
+  // 内容是 JWT/xhx_token ⇒ 必走 raccoon 专用提交；是 office-raccoon:// 深链且 raccoon
+  // 弹层开着（登录标题含"授权链接"）⇒ 同样走 raccoon。
+  if (url.startsWith("office-raccoon://")) {
+    const isRaccoonFlow = ($("loginTitle").textContent || "").includes("授权链接");
+    if (isRaccoonFlow || pendingChannel === "raccoon") return submitRaccoonCallback();
+  } else if (url.startsWith("eyJ")) {
+    return submitRaccoonCallback();
+  }
   try {
     await api("/api/login/callback", { url });
     $("lcCallbackUrl").value = "";
@@ -3092,6 +3132,136 @@ function cancelComateLogin() {
   api("/api/login/comate_qr_cancel", {}).catch(() => {});
   api("/api/login/comate_browser_cancel", {}).catch(() => {});
   $("comateOverlay").classList.add("hidden");
+}
+
+// ---- 小浣熊「接管本机浏览器」登录（StartRaccoonBrowserLogin 的前端）----
+// startLoginPoll 的 loginOverlay 不能展示这类流程的结果（后端不走 /api/login/start
+// 编排），所以独立一个小轮询；成功/失败都走 toast + 关闭登录弹窗。
+let raccoonBrowserPoll = null;
+
+function startRaccoonBrowser() {
+  stopLoginPoll();
+  $("loginMsg").textContent = "正在连接你的浏览器并打开小浣熊登录页…（请在弹出的标签页里登录，完成后本工具会自动添加账号）";
+  $("loginOverlay").classList.remove("hidden");
+  api("/api/login/raccoon_browser", {})
+    .then(() => {
+      stopRaccoonBrowserPoll();
+      raccoonBrowserPoll = setInterval(async () => {
+        try {
+          const st = await api("/api/login/raccoon_browser_status");
+          if (st.state === "success") {
+            stopRaccoonBrowserPoll();
+            $("loginOverlay").classList.add("hidden");
+            toast(`✅ 小浣熊账号已添加：${st.nickname || st.uid}`);
+            loadState();
+          } else if (st.state === "failed" || st.state === "cancelled") {
+            stopRaccoonBrowserPoll();
+            $("loginMsg").textContent = `❌ 登录未完成：${st.error || st.state}`;
+          }
+        } catch (e) { /* 瞬时网络错误下轮继续 */ }
+      }, 2000);
+    })
+    .catch((e) => {
+      $("loginMsg").textContent = `❌ 连接浏览器失败：${e.message || e}`
+        + "（请确认浏览器以 --remote-debugging-port 启动，且 login.comate_browser_cdp 配置正确）";
+    });
+}
+
+function stopRaccoonBrowserPoll() {
+  if (raccoonBrowserPoll) { clearInterval(raccoonBrowserPoll); raccoonBrowserPoll = null; }
+}
+
+// startRaccoonLoginEntry 小浣熊登录统一入口（startLogin 顶部与
+// promptLogin 的主按钮最终都汇到这里）。CDP 可用 ⇒ 接管浏览器；否则 ⇒ 链接粘贴。
+async function startRaccoonLoginEntry() {
+  try {
+    const info = await api("/api/login/comate_browser_info");
+    if (info && info.configured && info.available) {
+      startRaccoonBrowser();
+      return;
+    }
+  } catch (e) { /* 探测失败走链接路径 */ }
+  await startRaccoonLinkLogin();
+}
+
+// ---- 小浣熊「授权链接 + 粘贴回调」登录（A2A 同协议）----
+// startRaccoonLinkLogin 生成一次性授权链接，展示给用户复制 → 到任意浏览器实例
+// 打开并登录 → 把地址栏里 office-raccoon:// 开头的整条 URL 粘回来提交。
+// 复用通用登录弹层的 lcCallbackRow（与 LobsterAI/CodeArts 的手动回调同构）。
+async function startRaccoonLinkLogin() {
+  try {
+    const r = await api("/api/login/raccoon_link", {});
+    if (!r.url) { toast("无法生成登录链接"); return; }
+    $("loginTitle").textContent = "添加 小浣熊 账号（授权链接）";
+    $("loginMsg").innerHTML =
+      `1. 点「复制链接」，把授权页地址粘贴到<b>任意浏览器实例</b>（新开窗口 / 无痕窗 / 独立 profile 均可）打开并登录。<br>`
+      + `2. 登录成功后浏览器会跳到一条 <code>office-raccoon://</code> 开头的地址（打不开是正常的，地址栏里有它即可）。<br>`
+      + `3. 复制地址栏里的<b>整条 URL</b> 粘到下方提交，本工具会自动换取凭据并添加账号。<br>`
+      + `<div class="hint" style="margin-top:8px">每个浏览器实例只保留一个小浣熊登录态：换新实例登录新账号，不会挤掉已登录账号。</div>`;
+    $("loginOverlay").classList.remove("hidden");
+    $("btnCopyUrl").dataset.url = r.url;
+    $("lcCallbackHint").textContent =
+      "提交物二选一：① 登录后地址栏停在 office-raccoon://auth/callback?code=… 上（未装客户端时）⇒ 整条复制；"
+      + "② 已装官方客户端的机器会被客户端拦截跳转（页面显示\u201c授权成功，请返回客户端\u201d）⇒ 在该浏览器按 F12 → Application → Cookies → xiaohuanxiong.com，"
+      + "找到 xhx_token，复制它的值粘到上面提交（效果等价）。";
+    $("lcCallbackUrl").value = "";
+    $("lcCallbackRow").classList.remove("hidden");
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+// openRaccoonOnboarding 小浣熊新手任务弹层：查询任务状态 + 逐条领取。
+function openRaccoonOnboarding(uid) {
+  // 复用确认弹层改造成信息弹层：直接用通用 modal 太重，这里用 confirm + 逐条领取的
+  // 轻量交互（任务只有两条，面板价值集中在「一键全领」上）。
+  api("/api/raccoon/onboarding?uid=" + encodeURIComponent(uid))  // 无 body ⇒ GET；按 uid 分桶查台账
+    .then(async (st) => {
+      const uidShort = uid.length > 18 ? uid.slice(0, 14) + "…" : uid;
+      const tasks = (st.tasks || []).map((t) =>
+        `${t.done ? "✅" : "⬜"} ${t.title}（${t.points} 分）`
+      ).join("\n");
+      const undone = (st.tasks || []).filter((t) => !t.done);
+      if (!undone.length) {
+        toast("小浣熊新手任务已全部领取（或无可显示的任务）");
+        return;
+      }
+      const msg = `账号 ${uidShort}\n${tasks}\n\n领取未完成的 ${undone.length} 条？`;
+      if (!confirm(msg)) return;
+      let got = 0, failed = 0;
+      for (const t of undone) {
+        try {
+          const r = await api("/api/raccoon/onboarding_claim", { uid, task_key: t.key });
+          got += r.points || 0;
+          toast(`「${t.title}」：${r.granted ? `领取成功 +${r.points} 分` : "上游早已发放过（granted=false，已登记为已领取）"}`);
+        } catch (e) {
+          failed++;
+          toast(`「${t.title}」领取失败：${e.message}`, 8000);
+        }
+      }
+      if (got > 0) toast(`新手任务共入账 ${got} 分`);
+      if (failed) toast(`${failed} 条领取失败，可稍后重试（幂等，不会重复加分）`, 8000);
+      await loadState();
+    })
+    .catch((e) => toast(e.message));
+}
+
+// submitRaccoonCallback 提交粘贴的回调地址（raccoon 专用端点，state 校验+兑换+落盘
+// 都在这一次调用里完成，不走 /api/login/callback 的渠道分派）。
+async function submitRaccoonCallback() {
+  const url = ($("lcCallbackUrl").value || "").trim();
+  if (!url) { toast("请先粘贴 office-raccoon:// 开头的完整 URL"); return; }
+  try {
+    const r = await api("/api/login/raccoon_callback", { callback: url });
+    $("lcCallbackUrl").value = "";
+    $("lcCallbackRow").classList.add("hidden");
+    $("loginOverlay").classList.add("hidden");
+    toast(`✅ 小浣熊账号已添加：${r.uid || ""}`);
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    $("lcCallbackHint").textContent = "提交失败：" + e.message;
+  }
 }
 
 // openTeleAgentDialog 打开 TeleAgent 的 X-Token 粘贴层（浏览器登录的兜底入口）。
