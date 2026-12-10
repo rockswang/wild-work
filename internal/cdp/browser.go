@@ -197,6 +197,10 @@ func (b *Browser) waitReady(ctx context.Context, timeout time.Duration) error {
 // Port 返回调试端口。
 func (b *Browser) Port() int { return b.port }
 
+// Attached 报告是否为接管模式（Attach 拉起的是用户已在跑的浏览器）。
+// true 时 Close 只解引用，绝不杀进程。
+func (b *Browser) Attached() bool { return b.attached }
+
 // ProfileDir 返回使用的 profile 目录。
 func (b *Browser) ProfileDir() string { return b.profile }
 
