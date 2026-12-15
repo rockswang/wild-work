@@ -726,6 +726,18 @@ type CheckinGranter interface {
 	DailyCheckinGrant(a *auth.Auth) (granted int64, err error)
 }
 
+// AudioTranscriber 由「能转写语音」的渠道实现（当前 workbuddy）。
+//
+// 契约与 ImageGenerator 同构：入参是渠道内代码取到的音频原始字节（wav 等），
+// 由渠道自行包装成上游要求的 multipart 形状；上游失败必须返回 *provider.Error，
+// 让 handler 用 errors.As 取 Kind 决定惩罚（ErrSoftRate → 冷却、ErrSessionDead → 标记重登）。
+// 不实现本接口的渠道调用 /v1/audio/transcriptions 时会被拒（不会走到这里）。
+type AudioTranscriber interface {
+	// Transcribe 把音频字节转成文本。filename / contentType 取自客户端上传，
+	// 上游若要求固定形态（如 audio.wav + audio/wav）由实现自行覆盖。
+	Transcribe(a *auth.Auth, audio []byte, filename, contentType string) (string, error)
+}
+
 // CheckinStatus 是签到结果状态（语义对齐上游 qoder2api 的 checkinStatus*）。
 // 决定调度器的「当日是否已完成」判定与窗口内重试策略。
 type CheckinStatus string
