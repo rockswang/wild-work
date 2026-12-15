@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"strings"
 
+	"wild-work/internal/auth"
+	"wild-work/internal/pool"
 	"wild-work/internal/provider"
 )
 
@@ -118,17 +120,25 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 		}
 		h.stickyClear(rt)
 		var pe *provider.Error
-		if errors.As(terr, &pe) && pe != nil && pe.Kind.Rotatable() {
-			next := rt.Pool.PickExcludingForModel(tried, model)
-			if next == nil {
+		if errors.As(terr, &pe) {
+			// 账号级错误必须罚号（与 chat / 生图同口径）：只换号不冷却会让登录态失效或
+			// 限流的坏号永远留在池里被挑中（生图路径同款 penalizeImage）。
+			if !h.penalizeAudio(rt, platform, model, acct, terr) {
 				break
 			}
-			log.Printf("audio rotate platform=%s model=%s from=%s to=%s reason=%v",
-				platform, model, acct.UID, next.UID, terr)
-			acct = next
-			continue
+		} else {
+			// 传输层错误：同一 host，与账号健康无关 ⇒ 不罚号不换号（R109 口径）。
+			log.Printf("audio transport error platform=%s uid=%s err=%v", platform, acct.UID, terr)
+			break
 		}
-		break
+		next := rt.Pool.PickExcludingForModel(tried, model)
+		if next == nil {
+			break
+		}
+		log.Printf("audio rotate platform=%s model=%s from=%s to=%s reason=%v",
+			platform, model, acct.UID, next.UID, terr)
+		acct = next
+		continue
 	}
 	if !done {
 		if firstErr == nil {
@@ -145,6 +155,35 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"text": text})
+}
+
+// penalizeAudio 按错误类别施加账号惩罚，返回**是否值得换号继续本请求**
+// （与 penalizeImage 逐项同构：每个类别在惩罚表与响应表里一一对应）。
+func (h *Handler) penalizeAudio(rt *Runtime, platform, model string, acct *auth.Auth, err error) bool {
+	var pe *provider.Error
+	if !errors.As(err, &pe) || pe == nil {
+		return false
+	}
+	switch pe.Kind {
+	case provider.ErrSessionDead:
+		rt.Pool.MarkSessionDead(acct.UID, pe.Msg)
+		log.Printf("audio session dead platform=%s uid=%s err=%s", platform, acct.UID, pe.Msg)
+	case provider.ErrSoftRate:
+		rt.Pool.CooldownModel(acct.UID, model, h.softRateCooldown(pe.Msg), "语音转写限流: "+pe.Msg)
+		log.Printf("audio rate limited platform=%s uid=%s model=%s err=%s", platform, acct.UID, model, pe.Msg)
+	case provider.ErrHardCredit:
+		rt.Pool.Cooldown(acct.UID, pool.CoolHard, h.hardCooldown(), "语音转写余额/权益不足")
+		log.Printf("audio hard credit platform=%s uid=%s err=%s", platform, acct.UID, pe.Msg)
+	case provider.ErrWafBlock, provider.ErrAccountFault:
+		rt.Pool.Cooldown(acct.UID, pool.CoolSoft, h.cfg.SoftCooldown, pe.Kind.String())
+		log.Printf("audio waf/fault platform=%s uid=%s kind=%s err=%s", platform, acct.UID, pe.Kind, pe.Msg)
+	case provider.ErrContentBlocked, provider.ErrPromptTooLong, provider.ErrBadParams, provider.ErrPassthrough:
+		// 请求内容/形态问题：不罚号（但仍允许换号，与 chat 的 ErrClient 口径一致）
+		log.Printf("audio request rejected platform=%s uid=%s kind=%s err=%s", platform, acct.UID, pe.Kind, pe.Msg)
+	default:
+		log.Printf("audio upstream error platform=%s uid=%s kind=%s err=%s", platform, acct.UID, pe.Kind, pe.Msg)
+	}
+	return pe.Kind.Rotatable()
 }
 
 // writeAudioError 把转写失败映射为 OpenAI 形状的错误响应。

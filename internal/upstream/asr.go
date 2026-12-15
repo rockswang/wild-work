@@ -16,6 +16,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"strings"
 
 	"wild-work/internal/auth"
 	"wild-work/internal/provider"
@@ -24,6 +25,32 @@ import (
 // asrEndpoint 是 WorkBuddy 语音转写端点（相对 billingBase：国内版 www.codebuddy.cn；
 // 实测 copilot.tencent.com 与 www.workbuddy.cn 同样返回 200）。
 const asrEndpoint = "/agenttool/v1/asr"
+
+// escapeQuotedParam 把客户端传来的 filename 消毒成可安全嵌进带引号参数的形式：
+// 丢掉 CR/LF 与其它控制字符（头注入载体），并转义反斜杠与双引号。
+func escapeQuotedParam(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == '\r' || r == '\n' || r < 0x20 || r == 0x7f {
+			continue
+		}
+		switch r {
+		case '\\', '"':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// sanitizeHeaderValue 清除头值里的 CR/LF（防头注入），其余原样保留。
+func sanitizeHeaderValue(s string) string {
+	if !strings.ContainsAny(s, "\r\n") {
+		return s
+	}
+	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+}
 
 // asrResponse 是 /agenttool/v1/asr 的返回形状（只取需要的字段）。
 type asrResponse struct {
@@ -42,9 +69,11 @@ func (c *Client) Transcribe(a *auth.Auth, audio []byte, filename, contentType st
 
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
+	// 手写 part 头：filename/contentType 来自客户端上传，必须先消毒（去 CR/LF 与控制字符）
+	// 并转义引号/反斜杠，否则 `a.wav"\r\nX-Evil: 1` 能向 part 头注入任意行。
 	hdr := make(textproto.MIMEHeader)
-	hdr.Set("Content-Disposition", `form-data; name="audio"; filename="`+filename+`"`)
-	hdr.Set("Content-Type", contentType)
+	hdr.Set("Content-Disposition", `form-data; name="audio"; filename="`+escapeQuotedParam(filename)+`"`)
+	hdr.Set("Content-Type", sanitizeHeaderValue(contentType))
 	part, err := mw.CreatePart(hdr)
 	if err != nil {
 		return "", err

@@ -136,3 +136,37 @@ func TestTranscribeRejectsMalformedJSON(t *testing.T) {
 	}
 }
 
+
+// 客户端传来的 filename/contentType 含 CR/LF 时不得向 part 头注入额外行。
+func TestTranscribeSanitizesPartHeaders(t *testing.T) {
+	var gotDisp, gotEvilHdr string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 原始 part 头不可直接读；用 ParseMultipartForm 后看解析出的 part 头是否带注入键
+		if err := r.ParseMultipartForm(4 << 20); err != nil {
+			t.Errorf("parse multipart: %v", err)
+		}
+		_, fh, err := r.FormFile("audio")
+		if err != nil {
+			t.Errorf("missing audio: %v", err)
+			http.Error(w, "no audio", 400)
+			return
+		}
+		gotDisp = fh.Filename
+		gotEvilHdr = fh.Header.Get("X-Evil")
+		_, _ = io.WriteString(w, `{"text":"ok"}`)
+	}))
+	defer srv.Close()
+
+	c := &Client{HTTP: srv.Client(), BillingBaseCN: srv.URL}
+	a := &auth.Auth{Kind: "workbuddy", AccessToken: "t", Domain: "www.codebuddy.cn"}
+	_, err := c.Transcribe(a, []byte("x"), "a.wav\"\r\nX-Evil: 1\r\n\"", "audio/wav\r\nX-Evil: 1")
+	if err != nil {
+		t.Fatalf("Transcribe error: %v", err)
+	}
+	if gotEvilHdr != "" {
+		t.Errorf("part header injection succeeded: X-Evil=%q", gotEvilHdr)
+	}
+	if strings.ContainsAny(gotDisp, "\r\n") {
+		t.Errorf("filename still has CR/LF: %q", gotDisp)
+	}
+}

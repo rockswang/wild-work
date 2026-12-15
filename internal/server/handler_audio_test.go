@@ -226,3 +226,52 @@ func TestAudioTranscriptionsUpstreamSoftRate(t *testing.T) {
 		t.Errorf("status = %d, want 429, body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+// 上游 401（ErrSessionDead）必须给账号打上 SessionDead 标记（不只是换号/透传）。
+func TestAudioTranscriptionsMarksSessionDead(t *testing.T) {
+	f := &fakeTranscriber{err: &provider.Error{Kind: provider.ErrSessionDead, Status: 401, Msg: "bad token"}}
+	h := newAudioHandler(t, f)
+	body, ct := buildAudioMultipart(t, "file", "workbuddy/m", []byte("WAV"), nil)
+	req := httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", bytes.NewReader(body))
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	st, ok := h.cfg.Runtimes[provider.WorkBuddy].Pool.Status("wb-uid")
+	if !ok || !st.SessionDead {
+		t.Fatalf("session dead not marked: ok=%v status=%+v", ok, st)
+	}
+}
+
+// 上游 429（ErrSoftRate）必须给该模型打模型级冷却，且下一请求不再先打这个坏号。
+func TestAudioTranscriptionsCoolsOnSoftRate(t *testing.T) {
+	f := &fakeTranscriber{err: &provider.Error{Kind: provider.ErrSoftRate, Status: 429, Msg: "slow down"}}
+	h := newAudioHandler(t, f)
+	body, ct := buildAudioMultipart(t, "file", "workbuddy/m", []byte("WAV"), nil)
+	req := httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", bytes.NewReader(body))
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", rec.Code)
+	}
+	st, ok := h.cfg.Runtimes[provider.WorkBuddy].Pool.Status("wb-uid")
+	if !ok || st.ModelCooling == nil || !st.ModelCooling["workbuddy/m"].After(time.Now()) {
+		t.Fatalf("model cooling not marked: ok=%v cool=%v", ok, st.ModelCooling)
+	}
+	// 第二轮：全部账号都该被跳过后 503，不再打上游
+	calls := f.calls
+	body, ct = buildAudioMultipart(t, "file", "workbuddy/m", []byte("WAV"), nil)
+	req = httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", bytes.NewReader(body))
+	req.Header.Set("Content-Type", ct)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("2nd status = %d, want 503 body=%s", rec.Code, rec.Body.String())
+	}
+	if f.calls != calls {
+		t.Errorf("2nd request hit upstream again: calls=%d -> %d", calls, f.calls)
+	}
+}

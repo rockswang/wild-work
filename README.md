@@ -8,6 +8,7 @@
 
 - **三接口协议兼容**：`/v1/chat/completions`（OpenAI Chat）+ `/v1/responses`（OpenAI Responses）+ `/v1/messages`（Anthropic Messages，含 `count_tokens`）+ **`/v1/systemone`（Jev 结构化决策）**，可直接接入 `codex` CLI、`claude` CLI 与需要语义决策的自动化流程
 - **OpenAI Images 生图**（glm 渠道）：`/v1/images/generations`（文生图）+ `/v1/images/edits`（参考图改图），OpenAI Images API 兼容，外部工具零改造接入（详见下文「生图 API」）
+- **OpenAI Whisper 语音转写**（WorkBuddy 渠道）：`/v1/audio/transcriptions`，Whisper API 兼容（multipart 字段 `file`/`audio`、`response_format=text`），复用 WorkBuddy 账号 token，不消耗积分
 - **请求体指纹脱敏**：自动清除 Claude Code / Codex CLI 注入的模板句，防止上游 11128 内容拦截
 - **思考链死循环检测（防癫拦截）**：流式生成中逐帧检测推理复读/空转，命中即中断 SSE 并向客户端返回错误（`code=upstream_reasoning_loop`），由下游 AI 客户端自行重试恢复；不罚账号（模型级问题），默认开启，面板「设置」可关闭
 - **OpenAI 兼容代理**：`/v1/chat/completions`、`/v1/models`，支持流式/非流式，模型前缀路由
@@ -443,7 +444,29 @@ curl -X POST "http://127.0.0.1:7863/v1/images/edits" \
 - **产物不自动删除**，走图床的参考图会上传到第三方图床（含隐私提示，敏感图勿用）；
 - edits 的多图拼版出图效果以双人设定集定性验证过，任意 N 张未全量验证。
 
-### 6. Jev 结构化决策端点（`/v1/systemone`）
+### 6. 语音转写 API（OpenAI Whisper 兼容，WorkBuddy 渠道）
+
+`POST /v1/audio/transcriptions`，形状对齐 OpenAI Whisper API（multipart/form-data）：
+
+| 字段 | 说明 |
+|------|------|
+| `file`（或 `audio`） | 必填，音频文件，单请求上限 25MB |
+| `model` | 决定渠道（`<渠道>/<模型>`，如 `workbuddy/workbuddy-asr`）；省略默认 `workbuddy` |
+| `response_format` | 默认 `json`（返回 `{"text":"..."}`）；`text` 返回纯文本 |
+
+当前仅 WorkBuddy 渠道实现（上游 `POST {billingBase}/agenttool/v1/asr`，用已有账号 token，**不消耗积分**）。
+鉴权与 Chat 相同（`Authorization: Bearer <API Key>`）。未实现该能力的渠道会明确返回 400 `invalid_model`。
+
+```bash
+curl -X POST "http://127.0.0.1:7863/v1/audio/transcriptions" \
+  -H "Authorization: Bearer WildWorkAPI" \
+  -F "file=@clip.wav" \
+  -F "model=workbuddy/workbuddy-asr"
+```
+
+已知限制：`language` / `prompt` 字段会被忽略；`workbuddyai`（国际版）未实现。
+
+### 7. Jev 结构化决策端点（`/v1/systemone`）
 
 OpenCode Zen 上还有一个免费的结构化决策模型 **Jev（`jev-1.13-free`）**。
 它不是聊天模型——不能调 `/v1/chat/completions`（会 500），只能通过专用端点调用。
