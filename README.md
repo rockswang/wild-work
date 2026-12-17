@@ -457,6 +457,9 @@ curl -X POST "http://127.0.0.1:7863/v1/images/edits" \
 当前仅 WorkBuddy 渠道实现（上游 `POST {billingBase}/agenttool/v1/asr`，用已有账号 token，**不消耗积分**）。
 鉴权与 Chat 相同（`Authorization: Bearer <API Key>`）。未实现该能力的渠道会明确返回 400 `invalid_model`。
 
+`/v1/models` 里也会出现这条模型（`workbuddy/workbuddy-asr`，实现 `AudioTranscriber` 的渠道自动追加一条，
+带 `capabilities:["audio_transcription"]`；有账号才出现，不受目录缓存/模型过滤影响），客户端下拉可直接选到（R182）。
+
 ```bash
 curl -X POST "http://127.0.0.1:7863/v1/audio/transcriptions" \
   -H "Authorization: Bearer WildWorkAPI" \
