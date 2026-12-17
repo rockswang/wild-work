@@ -570,8 +570,38 @@ func (h *Handler) modelList() []map[string]any {
 			out = append(out, buildModelEntry(k, mi))
 		}
 	}
+	out = append(out, h.audioModelEntries()...)
 	return out
 }
+
+// audioModelEntries 把「实现了 AudioTranscriber 的渠道」的语音转写模型补进 /v1/models（R182）。
+//
+// 为什么单独拼：ASR 模型不是上游目录里的对话模型（workbuddy 的目录接口不列它），
+// 走 fetchRuntimeModels 永远拿不到 ⇒ 客户端下拉里看不到 workbuddy/workbuddy-asr。
+// 出现条件与其它模型同口径：该渠道已接入至少一个账号（与 modelList 的 continue 同条件）；
+// 不受目录缓存与模型过滤影响——它是渠道能力，不是目录条目，过滤没理由摘掉它。
+// 条目不写 context_length / max_output_tokens 等未声明能力（R49）；只加一个用途标记
+// capabilities: ["audio_transcription"] 供客户端区分。
+func (h *Handler) audioModelEntries() []map[string]any {
+	var out []map[string]any
+	for _, k := range h.runtimeKinds() {
+		rt := h.getRuntime(k)
+		if rt == nil || rt.Pool == nil || len(rt.Pool.List()) == 0 {
+			continue
+		}
+		if _, ok := rt.Upstream.(provider.AudioTranscriber); !ok {
+			continue
+		}
+		entry := buildModelEntry(k, provider.ModelInfo{ID: defaultASRModelID})
+		entry["capabilities"] = []string{"audio_transcription"}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// defaultASRModelID 是 /v1/audio/transcriptions 省略 model 时的默认模型 ID（与
+// handler_audio.go 的默认值同源；R181）。
+const defaultASRModelID = "workbuddy-asr"
 
 // aliasModelEntries 把别名表现拼成 /v1/models 条目（按降级链配置顺序）。
 //
