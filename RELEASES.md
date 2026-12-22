@@ -4521,3 +4521,34 @@ ledger/stats 文件，而 `App.Close()` 原先不等它收尾 —— Windows 上
 - 回归：`internal/upstream/asr_test.go` 6 例 + `internal/server/handler_audio_test.go` 10 例；
   变异验证 2 处（去掉 `penalizeAudio` 调用 / 去掉头转义）均实测变红。
 - **上游请求纪律（§0.1）**：本轮合入未新增任何真实上游请求（端到端验证为 PR 作者的既有记录）。
+
+---
+
+# wild-work v2.15.4
+
+## 新增
+
+- **`/v1/models` 追加语音转写模型 `workbuddy/workbuddy-asr`**（合入 PR #250，作者 C3H3-AI）。
+  对「已接入账号 且 上游实现了 `provider.AudioTranscriber`」的渠道（当前仅 workbuddy）
+  在模型清单末尾补一条 `workbuddy/workbuddy-asr`，带 `capabilities:["audio_transcription"]` 标记；
+  出现条件与其它模型同口径（无账号不出现），不受目录缓存与模型过滤影响；不声明未声明的上下文/输出能力（R49）。
+
+## 评审补修
+
+- `handler_audio.go` 省略 `model` 时的默认值改为复用 `defaultASRModelID` 常量（与 `/v1/models` 条目同源，避免两处字面量漂移）。
+- `AGENTS.md` / `docs/决议项.md` 的 R182 回归用例数由 4 修正为 5（补登「模型过滤不摘掉 ASR 条目」）。
+
+## 已知限制
+
+- `capabilities` 仅作为 ASR 条目的用途标记（非 OpenAI 官方字段，其它模型条目统一用 `architecture`）。
+- 模型 ID 沿用 `workbuddy-asr`，目前仅 workbuddy 实现语音转写。
+
+## 决策记账（R182）
+
+- 新增决议项 R182（`/v1/models` 追加语音转写模型），文档同步。
+
+## 验证
+
+- `go build ./...`、`go vet ./...`、`go test ./...` 全通过；`node scripts/ui-static-check.mjs` 通过。
+- 回归：`internal/server/handler_models_audio_test.go` 5 例。
+- **上游请求纪律（§0.1）**：本轮未新增任何真实上游请求。

@@ -72,7 +72,7 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 
 	// 模型 → 渠道。省略 model 时默认 workbuddy（当前唯一实现音频转写的渠道）。
 	if model == "" {
-		model = provider.PublicModelID(provider.WorkBuddy, "workbuddy-asr")
+		model = provider.PublicModelID(provider.WorkBuddy, defaultASRModelID)
 	}
 	rt, _, err := h.runtimeForModel(model)
 	if err != nil {
