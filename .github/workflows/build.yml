@@ -29,9 +29,7 @@ jobs:
             suffix: ""
             pack_app: true
           - name: macos-amd64
-            # macos-latest 现为 ARM runner；Intel 构建需显式选 Intel 镜像，
-            # 否则队列可能一直拿不到匹配 runner，15 分钟后取消。
-            os: macos-15-intel
+            os: macos-latest
             goos: darwin
             goarch: amd64
             cgo: "1"
