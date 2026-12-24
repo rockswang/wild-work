@@ -4526,6 +4526,13 @@ ledger/stats 文件，而 `App.Close()` 原先不等它收尾 —— Windows 上
 
 # wild-work v2.15.4
 
+> **本版仅提供 Windows amd64、Linux amd64 / arm64 预编译包；暂不提供 macOS 安装包。**
+> GitHub 托管 macOS runner 连续多轮未能分配，任务在运行构建步骤之前即被取消。
+> macOS 用户请在本机安装 Go 1.25 和 Xcode Command Line Tools，从本版源码自行构建：
+> `CGO_ENABLED=1 GOOS=darwin GOARCH=$(go env GOARCH) go build -o wild-work ./cmd/wild-work`。
+> 需要 `.app` / `.dmg` 时，再运行 `ARCH=$(go env GOARCH) bash build/macos/build-app.sh`；
+> 命令行二进制可直接使用，图形桌面部署请以 `.app` 运行（托盘需要原生 Mach-O 主程序）。
+
 ## 新增
 
 - **`/v1/models` 追加语音转写模型 `workbuddy/workbuddy-asr`**（合入 PR #250，作者 C3H3-AI）。

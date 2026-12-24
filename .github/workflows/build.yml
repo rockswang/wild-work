@@ -21,20 +21,8 @@ jobs:
             ldflags: "-H windowsgui"
             needs_rsrc: true
             suffix: .exe
-          - name: macos-arm64
-            os: macos-latest
-            goos: darwin
-            goarch: arm64
-            cgo: "1"
-            suffix: ""
-            pack_app: true
-          - name: macos-amd64
-            os: macos-latest
-            goos: darwin
-            goarch: amd64
-            cgo: "1"
-            suffix: ""
-            pack_app: true
+          # v2.15.4 暂停 macOS 预编译产物：GitHub 托管 runner 连续多轮未能分配，
+          # 任务尚未执行任何构建步骤就被取消。恢复 macOS 发布时再加回两个矩阵项。
           - name: linux-amd64
             os: ubuntu-latest
             goos: linux
