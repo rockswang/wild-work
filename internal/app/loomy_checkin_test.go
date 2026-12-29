@@ -31,9 +31,28 @@ func TestLoomyCheckinWiring(t *testing.T) {
 		"func (c *Client) BusinessDateOf(a *auth.Auth) (string, error) {",
 		"CheckinClaimed",
 		"CheckinAlready",
+		// 2026-12-29：每日签到（工作区 API）是独立于宠物打工的入口，必须在
+		// DailyCheckinReport 里被调用；否则「签到」按钮只会领宠物打工那 0~1000 分，
+		// 官方面板那 2000 分永远没人去领（又是一个「写了却没接线」）。
+		"c.ClaimDailyCheckIn(a)",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("❌ loomy/checkin.go 缺少 %q —— 签到实现不完整", want)
+		}
+	}
+	// ①c 每日签到的协议实现必须在独立文件里，且端点齐全。
+	dc, err := os.ReadFile("../loomy/dailycheckin.go")
+	if err != nil {
+		t.Fatalf("读 internal/loomy/dailycheckin.go 失败（每日签到实现缺失？）: %v", err)
+	}
+	for _, want := range []string{
+		"func (c *Client) ClaimDailyCheckIn(a *auth.Auth) (provider.CheckinReport, error) {",
+		"EpPointsSummary",
+		"EpDailyCheckIn",
+		"ErrSessionDead",
+	} {
+		if !strings.Contains(string(dc), want) {
+			t.Errorf("❌ loomy/dailycheckin.go 缺少 %q", want)
 		}
 	}
 	// ①b 不得再出现「那套没有调用方的带业务日接口」的**代码**（注释里解释历史不算）。

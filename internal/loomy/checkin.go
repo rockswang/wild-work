@@ -87,14 +87,34 @@ func (c *Client) BusinessDateOf(a *auth.Auth) (string, error) {
 // 现在改为：本方法自己完成「取业务日 → 领奖」两步，于是既有的三条签到链路
 //（面板手动 / 全部签到 / 定时签到）**零改动**即可驱动 Loomy。
 //
+// # 2026-12-29：并入工作区「每日签到」
+//
+// Loomy 还有一份独立于宠物打工的每日签到（2000 分/天，个人账号，见 dailycheckin.go）。
+// 本方法先领它、再领宠物打工，并把两份结果合并上报；合并规则见 mergeDailyReports。
+// 登录失效时不再发第二次请求（两条链路共用 session）。
+//
 // # 代价与边界（如实说明）
 //
-//   - 每次签到 = 2 次上游往返（快照 + 领奖）。每天最多 3 次（各签到时刻一次），
-//     合计个位数请求，完全在 §0.1「最小化上游请求」之内。
+//   - 每次签到 = 1 次工作区读（+ 必要时 1 次领取）+ 2 次宠物打工往返（快照 + 领奖）。
+//     每天最多 3 次（各签到时刻一次），合计个位数请求，完全在 §0.1「最小化上游请求」之内。
 //   - 快照拿不到业务日（活动未开）时**不打领奖接口**，直接返回可重试状态。
 //   - 快照本身失败（网络/401/形状异常）时如实返回错误；401 会带 ErrSessionDead
 //     类型，由调度器的 isSessionDead 判定为终态（需人工重新登录），不在这里吞掉。
 func (c *Client) DailyCheckinReport(a *auth.Auth) (provider.CheckinReport, error) {
+	daily, derr := c.ClaimDailyCheckIn(a)
+	if k := asSessionDead(derr); k != nil {
+		// 登录已失效：宠物打工必然同样被拒，不必再多发一次请求。
+		return provider.CheckinReport{
+			Status: provider.CheckinError,
+			Msg:    joinCheckinMsg(daily.Msg, "session 已失效，待重新登录后重试"),
+		}, k
+	}
+	pet, perr := c.petWorkReport(a)
+	return mergeDailyReports(daily, derr, pet, perr)
+}
+
+// petWorkReport 领一次宠物打工奖励：先取服务端业务日，再按档位申请。
+func (c *Client) petWorkReport(a *auth.Auth) (provider.CheckinReport, error) {
 	date, err := c.BusinessDateOf(a)
 	if err != nil {
 		uid := ""
@@ -109,6 +129,80 @@ func (c *Client) DailyCheckinReport(a *auth.Auth) (provider.CheckinReport, error
 		}, err
 	}
 	return c.ClaimPetWorkReward(a, date)
+}
+
+// mergeDailyReports 合并「每日签到」与「宠物打工」两份结果。
+//
+// 语义分三层：
+//   - 本次真正领到每日签到（claimed）⇒ 整次签到算成功。宠物打工未达成只作为文案附注：
+//     否则面板会显示「失败」，而账上已经多了 2000 分（用户第一眼看到的是自相矛盾）。
+//   - 本次领到宠物打工（claimed）⇒ 成功；每日签到的「已领 / 读失败」并入文案。
+//   - 两边都没新领到 ⇒ 保持宠物打工的状态与 error（它才是唯一会重试的那份），
+//     文案里带上每日签到的结果。
+func mergeDailyReports(daily provider.CheckinReport, derr error,
+	pet provider.CheckinReport, perr error,
+) (provider.CheckinReport, error) {
+	// 登录失效优先：两条链路共用 session，任一报死都按终态上报。
+	// 例外：本次每日签到刚刚用同一个 session 成功——那说明 session 是好的，
+	// 宠物侧的「失效」只可能是它自己的瞬时拒绝，不能把账号标记掉。
+	if k := asSessionDead(perr); k != nil && daily.Status != provider.CheckinClaimed {
+		return provider.CheckinReport{
+			Status: provider.CheckinError,
+			Msg:    joinCheckinMsg(daily.Msg, "session 已失效，待重新登录后重试"),
+		}, k
+	}
+
+	dailyDone := daily.Status == provider.CheckinClaimed || daily.Status == provider.CheckinAlready
+	petDone := pet.Status == provider.CheckinClaimed || pet.Status == provider.CheckinAlready
+
+	switch {
+	case daily.Status == provider.CheckinClaimed:
+		amount := daily.Amount
+		if pet.Status == provider.CheckinClaimed {
+			amount += pet.Amount
+		}
+		return provider.CheckinReport{Status: provider.CheckinClaimed,
+			Msg: joinCheckinMsg(daily.Msg, pet.Msg), Amount: amount}, nil
+
+	case pet.Status == provider.CheckinClaimed:
+		msg := pet.Msg
+		if daily.Status == provider.CheckinAlready || daily.Status == provider.CheckinNoCampaign || derr != nil {
+			msg = joinCheckinMsg(msg, daily.Msg)
+		}
+		return provider.CheckinReport{Status: provider.CheckinClaimed, Msg: msg, Amount: pet.Amount}, nil
+
+	case dailyDone && petDone:
+		return provider.CheckinReport{Status: provider.CheckinAlready, Msg: joinCheckinMsg(daily.Msg, pet.Msg)}, nil
+
+	case dailyDone:
+		// 每日签到已完成，宠物打工未达成：保留宠物侧的可重试状态与 error。
+		return provider.CheckinReport{Status: pet.Status, Msg: joinCheckinMsg(daily.Msg, pet.Msg)}, perr
+
+	default:
+		msg := joinCheckinMsg(daily.Msg, pet.Msg)
+		err := perr
+		if err == nil {
+			err = derr
+		}
+		st := pet.Status
+		if st == provider.CheckinClaimed || st == provider.CheckinAlready {
+			st = provider.CheckinError
+		}
+		return provider.CheckinReport{Status: st, Msg: msg}, err
+	}
+}
+
+// joinCheckinMsg 拼接两段签到文案（空段跳过）。
+func joinCheckinMsg(a, b string) string {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	switch {
+	case a == "":
+		return b
+	case b == "" || b == a:
+		return a
+	default:
+		return a + "；" + b
+	}
 }
 
 // pointsEnvelope 积分面统一信封。Code 可能是字符串（"000000"）也可能是数字。

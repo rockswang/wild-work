@@ -55,6 +55,9 @@ func newDailyServerSnap(t *testing.T, snap string, reward func(w http.ResponseWr
 	t.Cleanup(srv.Close)
 	c := New()
 	c.Base = srv.URL
+	// 工作区（每日签到）是另一个 host；测试里一并指向假上游，
+	// 未实现 /api/workspace/* 的用例会拿到 404（= 该账号没有签到活动）。
+	c.WorkspaceBase = srv.URL
 	return c, &hits
 }
 

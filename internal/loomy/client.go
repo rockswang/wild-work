@@ -45,6 +45,10 @@ type Client struct {
 
 	// Base 网关基址（默认 GatewayBase）；测试注入 httptest 假上游用，生产不设。
 	Base string
+	// WorkspaceBase 工作区 API 基址（默认 WorkspaceBase 常量）；测试注入用，生产不设。
+	// 与 Base 分开是因为两者是不同 host：签到在 loomy.xunfei.cn，推理/宠物打工在
+	// loomyad.xunfei.cn。
+	WorkspaceBase string
 }
 
 // baseURL 生效的网关基址。
@@ -53,6 +57,14 @@ func (c *Client) baseURL() string {
 		return b
 	}
 	return GatewayBase
+}
+
+// workspaceBaseURL 生效的工作区基址。
+func (c *Client) workspaceBaseURL() string {
+	if b := strings.TrimRight(strings.TrimSpace(c.WorkspaceBase), "/"); b != "" {
+		return b
+	}
+	return WorkspaceBase
 }
 
 // DefaultIdleTimeout 流式空闲超时默认值。

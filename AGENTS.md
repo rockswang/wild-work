@@ -46,7 +46,7 @@
 
 ---
 
-## 1. 决议项索引（R1–R182）
+## 1. 决议项索引（R1–R184）
 
 **全文（含证据链、反例、已知限制）见 [`docs/决议项.md`](docs/决议项.md)** —— 改动相关代码前必读对应条目。
 
@@ -213,6 +213,8 @@
 | R180 | **Loomy 短信登录表单由面板承载（不再起本机回环引导页）；两个动作变面板端点、msgid 只在服务端；面板未鉴权且监听非环回时拒绝**（2026-12-03，真机驱动） | 网关跑在手机 Termux + PC 打开面板时，旧实现 `net.Listen("tcp","127.0.0.1:0")` 起的引导页地址在用户机器上必然打不开（`auth_url = http://127.0.0.1:41327/` 实测）⇒ 渠道整体不可添加；「粘回调」兜底对本渠道不成立（msgid 与验证码的产物都在网关侧）。现 `Start` 不监听、返回空串，`POST /api/login/loomy/send_code` / `/submit` 承载发码与提交（`SubmitCode` 保留 R128 的三级 msgid 兜底与 `isCurrent` 守卫），前端换面板弹层并**同时起 `startLoginPoll()`**（否则账号已入库、面板卡在「正在保存账号…」）；「非环回监听且未设 `admin_password`」⇒ 409。详见 [`docs/决议项.md`](docs/决议项.md) R180 |
 | R181 | **新增 OpenAI Whisper 兼容语音转写端点 `POST /v1/audio/transcriptions`（WorkBuddy ASR 后端，PR #248 + 补修账号惩罚/multipart 头注入）**（2026-12-15）：新增可选能力接口 `provider.AudioTranscriber`（与 `ImageGenerator` 同构）；`internal/upstream/asr.go` 走 `{billingBase}/agenttool/v1/asr`（multipart 字段 `audio`、Bearer + 账号头族、**不发会话头**）；`internal/server/handler_audio.go` 收 Whisper 兼容 `file`/`audio`，`model` 前缀路由（省略默认 `workbuddy/workbuddy-asr`），未实现渠道回 400 `invalid_model`；合并后补修：① `penalizeAudio`（`ErrSessionDead`→标记、`ErrSoftRate`→模型级冷却、`ErrHardCredit`→硬冷却、请求级不罚号、传输层不罚号不换号）；② `escapeQuotedParam`/`sanitizeHeaderValue` 防 multipart part 头注入；`language`/`prompt` 忽略为已知限制。|
 | R182 | **语音转写模型补进 /v1/models 清单：实现 `provider.AudioTranscriber` 的渠道（当前仅 workbuddy）追加 `workbuddy/workbuddy-asr` 条目，带 `capabilities:["audio_transcription"]`**（2026-12-17）：`modelList()` 末尾 `audioModelEntries()`，条件=渠道有账号且实现了接口（与其它模型同口径）；不受目录缓存/模型过滤影响；`buildModelEntry` 构造、不写未声明能力（R49）。回归 `handler_models_audio_test.go` 5 例。详见 R182 |
+| R183 | **Loomy 新增工作区「每日积分签到」（2000 分/天，独立于宠物打工那 0~1000 分）**（2026-12-29）：`GET https://loomy.xunfei.cn/api/workspace/auth/points-summary` 的 `data.dailyCheckIn`（`available`/`claimed`/`inactive`，个人账号才有），`POST /api/workspace/points/daily-check-in {businessDate}`；信封是 `{success,data}`（**不是**网关的 `{code:"000000"}`），鉴权仍是 `token` 头。读状态失败/无 `businessDate`/已领/没活动时**一个写请求都不发**；回执必须 `claimed` 且业务日与请求一致；`FREE_REWARD_VERIFICATION_REQUIRED` 如实提示去主窗口、不重试；`100002`/401 → `ErrSessionDead`。`DailyCheckinReport` 先领签到、再领宠物打工并合并（签到 claimed 即本次成功，金额相加），登录失效时不打第二次请求。回归 `loomy/dailycheckin_test.go` 14 组 + app 接线断言。详见 [`docs/决议项.md`](docs/决议项.md) R183 |
+| R184 | **WorkBuddy 长寿命 sign-in 提前续期 + 续期拒绝判据精细化（防「风控掉线」）**（2026-12-29，参考本机 magpie 插件 0.2.42/0.2.89 的实测结论）：① `RefreshHeaders` 补齐 `X-Domain`（无 domain 用 `X-No-Department-Info` 占位）与 `X-Tenant-Id`（企业账号与 `X-Enterprise-Id` 同值双写）；② 新增 `provider.RefreshLeadProvider`：JWT 寿命 ≥20 天的 sign-in 提前 **10 天**续期（access token 实测 28 天、refresh token 30 天；每次续期换发新 refresh token 并重开 ≥30 天窗口 ⇒ 一个月内用过一次就不会被登出），短寿命/非 JWT 仍用默认 10 分钟；接入请求路径 / 积分自动刷新 / 费率刷新三处；③ 续期失败只有 `invalid_grant`、`Offline user session not found`、`revoked`+（12153 或 401）才判 `ErrSessionDead`，其余（5xx / 429 / 裸 401 / 12153 无 revoked）保留 token 冷却重试——旧判据对 body 出现 `12153` 就判死，一次上游抖动就把好账号停用/标记重登。已知限制：未实现 magpie 0.2.90「刚续期就 401 暂不判死」的计数状态机。回归 `upstream/renewal_test.go` 7 组。详见 [`docs/决议项.md`](docs/决议项.md) R184 |
 
 > ⚠️ **R71 附带的实测纪律**（也是 §0.1 的来源）：上游校验的是**头族齐全**而非单点
 > （只补 `X-Conversation-ID` 仍被拒）；且 `X-Conversation-ID` 的**取值形态不被校验**
@@ -536,7 +538,7 @@ bash scripts/probe-dump.sh summarize                # 汇总各渠道 usage 字�
 | [README.md](README.md) | 用户文档 |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 开发者文档（面向 AI Agent） |
 | [AGENTS.md](AGENTS.md) | **本文件**：纪律 + 决议索引 + 关键不变量 + 构建发版 |
-| [docs/决议项.md](docs/决议项.md) | **R1–R182 决议全文**（证据链、反例、已知限制） |
+| [docs/决议项.md](docs/决议项.md) | **R1–R184 决议全文**（证据链、反例、已知限制） |
 | [docs/渠道接入备忘.md](docs/渠道接入备忘.md) | 各渠道协议要点、凭据模型、已知限制与踩坑 |
 | [docs/接口参考.md](docs/接口参考.md) | 面板区块规划 + 管理 API 全量清单 |
 | [docs/模型降级链定义.md](docs/模型降级链定义.md) | **模型降级链的唯一权威定义**：三维归因、错误类型全量归属、两条触发路径、三条硬规则、已知限制（R94） |

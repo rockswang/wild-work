@@ -287,7 +287,9 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
 	RefreshHeaders(req, a)
 	data, err := c.doJSON(req)
 	if err != nil {
-		log.Printf("workbuddy refresh failed uid=%s err=%v", a.UID, err)
+		// 续期端点专用判据：只有 invalid_grant / revoked 才是登录失效（见 renewal.go）。
+		err = reclassifyRefreshError(err)
+		log.Printf("workbuddy refresh failed uid=%s kind=%v err=%v", a.UID, errKindOf(err), err)
 		return err
 	}
 	var tok struct {
