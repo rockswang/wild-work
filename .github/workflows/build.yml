@@ -37,8 +37,7 @@ jobs:
             suffix: ""
     runs-on: ${{ matrix.os }}
     steps:
-      # workflow_dispatch 手动触发按钮只在默认分支（master）显示，但构建目标始终是 dev；
-      # tag 触发（push v*）则构建对应 tag 的代码
+      # workflow_dispatch 检出触发时选择的分支；tag 触发（push v*）则检出对应 tag 的代码
       #
       # fetch-depth: 0 —— 拉全历史。用途只有一个：让下方「末尾换行检查」能用
       # `origin/master...HEAD` 拿到真实的改动文件集。浅克隆实测下该 diff 恒为空
@@ -46,7 +45,7 @@ jobs:
       # 代价是 checkout 变慢，对这个仓库规模可忽略。
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'push' && github.ref || 'master' }}
+          ref: ${{ github.event_name == 'push' && github.ref || github.ref_name }}
           fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
@@ -153,8 +152,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # tag 触发（push v*）→ 检出该 tag 代码；手动触发 → 检出 dev 分支代码
-          ref: ${{ github.event_name == 'push' && github.ref || 'master' }}
+          # tag 触发（push v*）→ 检出该 tag 代码；手动触发 → 检出触发时选择的分支
+          ref: ${{ github.event_name == 'push' && github.ref || github.ref_name }}
 
       # 注意顺序：先 checkout 再 download-artifact，否则 git 检出会覆盖 artifacts/
       - uses: actions/download-artifact@v4

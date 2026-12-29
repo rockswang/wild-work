@@ -884,6 +884,13 @@ func (s *Scheduler) RunKeepaliveNow() {
 			s.notifyRefresh(st.UID, false, msg)
 			continue
 		}
+		// 长寿命 sign-in（workbuddy）与官方客户端同节奏：满一天或临近到期才续。
+		// 旧实现每天 22:00 无条件刷新，刚登录的账号也会被立刻花掉一次 refresh token。
+		if _, aged := s.cfg.Upstream.(provider.AgedRefreshProvider); aged &&
+			!provider.NeedsRenewal(a, s.cfg.Upstream, 10*time.Minute) {
+			log.Printf("refresh skip platform=%s uid=%s reason=not_due", name, st.UID)
+			continue
+		}
 		log.Printf("refresh start platform=%s uid=%s reason=keepalive", name, st.UID)
 		// 单飞：保活与请求路径/签到/credit 循环并发，同账号并发刷新会互相作废 refresh_token。
 		// saveErr 由真正执行刷新的那个 goroutine 写入；等待者不执行 fn，其 saveErr 保持 nil

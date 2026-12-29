@@ -70,12 +70,13 @@ func TestFetchModelsPricingReturnTypedError(t *testing.T) {
 	}
 }
 
-// TestFetchModelsGatewayHTML401IsSessionDead 网关 HTML 401（无业务信封）同样要能分类。
+// TestFetchModelsGatewayHTML401IsTyped 网关 HTML 401（无业务信封）也必须返回
+// 类型化错误，让上层能按分类决定是否换号。
 //
-// 这是唯一需要靠状态码而非业务码判定的形态：body 里没有任何 sessionDeadMarkers
-// 文案（只有 openresty 的 HTML），若只看文案会落到 ErrClient。
-// 回滚点（R76）的 Classify 已按「所有 401 → ErrSessionDead」处理，本用例锁住它。
-func TestFetchModelsGatewayHTML401IsSessionDead(t *testing.T) {
+// 401 本身不是登录态失效：APISIX 对健康 sign-in 的某些路径也回裸 401
+// （magpie 0.2.92 实测）。真正吊销由续期端点的 invalid_grant/revoked 判定，
+// 见 refreshFailureKind 的用例。
+func TestFetchModelsGatewayHTML401IsTyped(t *testing.T) {
 	html := `<html><head><title>401 Authorization Required</title></head>` +
 		`<body><center><h1>401 Authorization Required</h1></center><hr><center>openresty</center></body></html>`
 	c := testClient(func(*http.Request) (*http.Response, error) {
@@ -90,7 +91,10 @@ func TestFetchModelsGatewayHTML401IsSessionDead(t *testing.T) {
 	if !errors.As(err, &ue) {
 		t.Fatalf("必须返回 *upstream.Error，实得 %T: %v", err, err)
 	}
-	if ue.Kind != ErrSessionDead {
-		t.Fatalf("网关 HTML 401 应归 ErrSessionDead（否则 refresh 自愈不触发），实得 %v", ue.Kind)
+	if ue.Kind != ErrClient {
+		t.Fatalf("网关 HTML 401 不是登录态死亡，应归 ErrClient，实得 %v", ue.Kind)
+	}
+	if ue.Status != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", ue.Status)
 	}
 }

@@ -1,8 +1,8 @@
-// identity_headers_test.go 锁定国内版出站的「客户端身份链」（R117）。
+// identity_headers_test.go 锁定国内版出站的「客户端身份链」。
 //
-// 取证源：本机 /Applications/WorkBuddy.app 5.8.3 静态解包（main/sidecar-manager.js 的
-// getCachedBaseEnv + cli.mjs 的 buildUserAgent/injectAttribution + cli/product.json）。
-// 断言的每一个值都是从官方客户端代码里逐字取出的，不是猜的。
+// 取证源：magpie 0.2.92（WorkBuddy 5.13.2 / 内嵌 CLI 2.185.0）以及本机
+// WorkBuddy 客户端的请求头。客户端版本必须与登录、聊天、续期三处一致；
+// 混用旧桌面版本（5.8.3）会被上游当作过期客户端。
 package upstream
 
 import (
@@ -12,29 +12,33 @@ import (
 	"wild-work/internal/auth"
 )
 
-// TestChatIdentityChain 官方桌面 5.8.3 + 内嵌 CLI 2.161.0 的完整身份串。
+// TestChatIdentityChain 官方桌面 5.13.2 + 内嵌 CLI 2.185.0 的完整身份串。
 func TestChatIdentityChain(t *testing.T) {
 	got := captureCNChat(t, "u1", cnConvBody)
 
-	if ua := got.Get("User-Agent"); ua != "WorkBuddy/5.8.3 WorkBuddy/5.8.3 CLI/2.161.0" {
+	if ua := got.Get("User-Agent"); ua != "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0" {
 		t.Fatalf("User-Agent = %q，与官方桌面形态不符", ua)
 	}
 	want := map[string]string{
-		"X-IDE-Name":      "WorkBuddy",
-		"X-IDE-Type":      "WorkBuddy",
-		"X-IDE-Version":   "5.8.3", // 桌面版本，不是 CLI 版本
-		"X-Product":       "SaaS",  // cli/product.json 的 deploymentType
-		"X-Private-Data":  "true",
-		"X-Agent-Intent":  "craft",
-		"X-Agent-Purpose": "conversation",
+		"X-IDE-Name":       "WorkBuddy",
+		"X-IDE-Type":       "WorkBuddy",
+		"X-IDE-Version":    "5.13.2", // 桌面版本，不是 CLI 版本
+		"X-Product":        "SaaS",   // cli/product.json 的 deploymentType
+		"X-Private-Data":   "true",
+		"X-Agent-Intent":   "craft",
+		"X-Agent-Purpose":  "conversation",
+		"X-Agent-Type":     "main",
+		"X-Agent-Runtime":  "local-agent",
+		"X-Domain":         "copilot.tencent.com",
+		"X-Stainless-Lang": "js",
 	}
 	for k, v := range want {
 		if got := got.Get(k); got != v {
 			t.Errorf("%s = %q, want %q", k, got, v)
 		}
 	}
-	if got.Get("X-CodeBuddy-Request") != "1" {
-		t.Errorf("X-CodeBuddy-Request 缺失")
+	if got.Get("Origin") != "" || got.Get("Referer") != "" {
+		t.Errorf("CLI 请求不应携带网页端 Origin/Referer")
 	}
 }
 
@@ -58,7 +62,7 @@ func TestSessionFamilyHeadersNotOnRefresh(t *testing.T) {
 	if req.Header.Get("X-Conversation-ID") != "" {
 		t.Fatalf("refresh 不得携带会话头族")
 	}
-	if req.Header.Get("User-Agent") != "WorkBuddy/5.8.3 WorkBuddy/5.8.3 CLI/2.161.0" {
+	if req.Header.Get("User-Agent") != "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0" {
 		t.Fatalf("refresh 的 UA 也必须是同一身份链")
 	}
 }

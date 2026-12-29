@@ -163,6 +163,18 @@ type Handler struct {
 
 	repairMu      sync.RWMutex // 保护 repairPairing（面板可运行时修改）
 	repairPairing bool         // 悬空 tool_call 修补开关（cfg.RepairToolPairing 初始，热更新经 SetRepairToolPairing）
+
+	// reissueMu 保护 reissueCool：同一账号 401 后的「刷新+重试」按 1/2/4… 分钟退避
+	// （上限 30 分钟，magpie 的 retryWait 同口径），避免上游持续 401 时每个请求都
+	// 花一次 refresh token。
+	reissueMu   sync.Mutex
+	reissueCool map[string]reissueHold
+}
+
+// reissueHold 是一个账号 401 续期失败后的退避状态。
+type reissueHold struct {
+	until time.Time
+	fails int
 }
 
 // SetRepairToolPairing 热更新「悬空 tool_call 修补」开关（面板保存后由 app 层回调）。
@@ -760,11 +772,20 @@ func (h *Handler) fetchRuntimeModels(rt *Runtime) []provider.ModelInfo {
 		// 过期先 refresh + 落盘。否则冷启动时 qodercn/qodercom 等无静态兑底渠道
 		// 拿过期 token 拉 FetchModels → 401 → 静默失败 → 负缓存 5min，
 		// 费率面板整组消失，最坏要等 30min ticker 才补拉（不变量 19）。
-		if acct.NeedsRefresh(10 * time.Minute) {
-			if err := rt.Upstream.RefreshToken(acct); err != nil {
+		if provider.NeedsRenewal(acct, rt.Upstream, 10*time.Minute) {
+			if err := provider.RefreshOnce(acct, func() error {
+				if !provider.NeedsRenewal(acct, rt.Upstream, 10*time.Minute) {
+					return nil
+				}
+				if rerr := rt.Upstream.RefreshToken(acct); rerr != nil {
+					return rerr
+				}
+				if serr := acct.SaveAtomic(); serr != nil {
+					log.Printf("models fetch token save failed platform=%s uid=%s err=%v", rt.Kind, acct.UID, serr)
+				}
+				return nil
+			}); err != nil {
 				log.Printf("models fetch token refresh failed platform=%s uid=%s err=%v", rt.Kind, acct.UID, err)
-			} else if serr := acct.SaveAtomic(); serr != nil {
-				log.Printf("models fetch token save failed platform=%s uid=%s err=%v", rt.Kind, acct.UID, serr)
 			}
 		}
 		got, err := rt.Upstream.FetchModels(acct)
@@ -818,6 +839,135 @@ func applyModelFilter(filter func([]provider.ModelInfo) []provider.ModelInfo, mo
 		return models
 	}
 	return filter(models)
+}
+
+// chatStreamHeaderer 让 WorkBuddy 上游把 401 的 WWW-Authenticate 一并带出来。
+// 其他渠道不实现，走 ChatStream + 空 header。
+type chatStreamHeaderer interface {
+	ChatStreamAuth(*auth.Auth, []byte) (io.ReadCloser, int, []byte, http.Header, error)
+}
+
+func chatStreamWithHeader(up provider.Upstream, acct *auth.Auth, body []byte) (io.ReadCloser, int, []byte, http.Header, error) {
+	if h, ok := up.(chatStreamHeaderer); ok {
+		return h.ChatStreamAuth(acct, body)
+	}
+	rc, status, respBody, err := up.ChatStream(acct, body)
+	return rc, status, respBody, nil, err
+}
+
+// chatStreamWithReissue 在聊天 401 时先续期一次再重试，避免把
+// APISIX/网关的裸 401 直接当成 refresh token 已吊销。
+//
+// 与 magpie 0.2.92 一致：401 只是「这次请求被拒」，先续期；只有续期端点
+// 明确回 invalid_grant / revoked / Offline user session not found 才判
+// 登录态死亡并交给外层标记。续期成功但新 token 仍 401，说明不是本地 token
+// 过期（更像账号级风控），返回 502 软失败，账号保留。
+func (h *Handler) chatStreamWithReissue(rt *Runtime, acct *auth.Auth, body []byte) (io.ReadCloser, int, []byte, error) {
+	rc, status, respBody, hdr, err := chatStreamWithHeader(rt.Upstream, acct, body)
+	if err != nil || status != http.StatusUnauthorized || rt.Kind != provider.WorkBuddy {
+		return rc, status, respBody, err
+	}
+	key := string(rt.Kind) + "/" + acct.UID
+	challenge := ""
+	if hdr != nil {
+		challenge = hdr.Get("Www-Authenticate")
+	}
+	log.Printf("chat 401 platform=%s uid=%s challenge=%q body=%s",
+		rt.Kind, acct.UID, truncateBody([]byte(challenge)), truncateBody(respBody))
+	if h.reissueBlocked(key) {
+		log.Printf("chat 401 reissue cooling platform=%s uid=%s（不重复花 refresh token）", rt.Kind, acct.UID)
+		return nil, http.StatusBadGateway, []byte("WorkBuddy 会话刚被拒绝，账号已保留，请稍后重试"), nil
+	}
+	log.Printf("chat 401, refreshing before session-dead platform=%s uid=%s", rt.Kind, acct.UID)
+	rerr := provider.RefreshOnce(acct, func() error {
+		if rerr := rt.Upstream.RefreshToken(acct); rerr != nil {
+			return rerr
+		}
+		if serr := acct.SaveAtomic(); serr != nil {
+			log.Printf("chat 401 refresh save failed platform=%s uid=%s err=%v", rt.Kind, acct.UID, serr)
+		}
+		return nil
+	})
+	if rerr != nil {
+		log.Printf("chat 401 refresh failed platform=%s uid=%s err=%v", rt.Kind, acct.UID, rerr)
+		var ue *provider.Error
+		if errors.As(rerr, &ue) && ue.Kind == provider.ErrSessionDead {
+			h.reissueOK(key)
+			// 原始 401 可能是 HTML（Classify 不再按「401 一律判死」），
+			// 这里落一条带吊销原因的 JSON，让外层 MarkSessionDead 有据可依。
+			return nil, http.StatusUnauthorized, sessionDeadBody(rerr), nil
+		}
+		h.reissueFailed(key)
+		return nil, http.StatusBadGateway, []byte("WorkBuddy 续期暂时失败，账号已保留，请稍后重试"), nil
+	}
+	log.Printf("chat 401 refreshed, retrying once platform=%s uid=%s", rt.Kind, acct.UID)
+	rc, status, respBody, hdr, err = chatStreamWithHeader(rt.Upstream, acct, body)
+	if err == nil && status == http.StatusUnauthorized {
+		again := ""
+		if hdr != nil {
+			again = hdr.Get("Www-Authenticate")
+		}
+		h.reissueFailed(key)
+		log.Printf("chat 401 after refresh platform=%s uid=%s challenge=%q（不标记 session dead）",
+			rt.Kind, acct.UID, truncateBody([]byte(again)))
+		return nil, http.StatusBadGateway, []byte("WorkBuddy 拒绝了刚续期的 token，账号已保留，请稍后重试"), nil
+	}
+	if err == nil && status < http.StatusBadRequest {
+		h.reissueOK(key)
+	}
+	return rc, status, respBody, err
+}
+
+// sessionDeadBody 把续期端点的终态错误落成一条可被 Classify 识别的 401。
+func sessionDeadBody(err error) []byte {
+	msg := "WorkBuddy 登录态已失效，请重新登录"
+	if err != nil && err.Error() != "" {
+		msg += "：" + err.Error()
+	}
+	b, _ := json.Marshal(map[string]any{
+		"error": map[string]any{"message": msg, "type": "authentication_error", "code": 12153},
+	})
+	return b
+}
+
+func (h *Handler) reissueBlocked(key string) bool {
+	h.reissueMu.Lock()
+	defer h.reissueMu.Unlock()
+	hold, ok := h.reissueCool[key]
+	return ok && time.Now().Before(hold.until)
+}
+
+// reissueFailed 记一次续期失败并按 1/2/4… 分钟退避（上限 30 分钟）。
+func (h *Handler) reissueFailed(key string) {
+	h.reissueMu.Lock()
+	defer h.reissueMu.Unlock()
+	if h.reissueCool == nil {
+		h.reissueCool = map[string]reissueHold{}
+	}
+	hold := h.reissueCool[key]
+	hold.fails++
+	n := hold.fails
+	if n > 6 {
+		n = 6
+	}
+	wait := time.Minute << (n - 1)
+	if wait > 30*time.Minute {
+		wait = 30 * time.Minute
+	}
+	hold.until = time.Now().Add(wait)
+	h.reissueCool[key] = hold
+	// 顺手清理已过期的条目，避免 map 随账号数量无限增长。
+	for k, v := range h.reissueCool {
+		if time.Now().After(v.until) {
+			delete(h.reissueCool, k)
+		}
+	}
+}
+
+func (h *Handler) reissueOK(key string) {
+	h.reissueMu.Lock()
+	delete(h.reissueCool, key)
+	h.reissueMu.Unlock()
 }
 
 func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -1160,7 +1310,7 @@ func (h *Handler) serveRotation(
 			}
 			log.Printf("refresh success platform=%s uid=%s expires_at=%d", rt.Kind, acct.UID, acct.ExpiresAt)
 		}
-		rc, status, respBody, terr := rt.Upstream.ChatStream(acct, body)
+		rc, status, respBody, terr := h.chatStreamWithReissue(rt, acct, body)
 		if terr != nil {
 			lastErr = terr
 			h.stickyClear(rt)

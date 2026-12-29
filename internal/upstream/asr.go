@@ -102,10 +102,10 @@ func (c *Client) Transcribe(a *auth.Auth, audio []byte, filename, contentType st
 	}
 	if a.EnterpriseID != "" {
 		req.Header.Set("X-Enterprise-Id", a.EnterpriseID)
+		req.Header.Set("X-Tenant-Id", a.EnterpriseID)
 	}
-	if a.Domain != "" {
-		req.Header.Set("X-Domain", a.Domain)
-	}
+	req.Header.Set("X-Domain", apiHostFor(a))
+	injectAttribution(req, a)
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

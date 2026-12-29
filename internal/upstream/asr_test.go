@@ -91,7 +91,8 @@ func TestTranscribeDefaultsAudioName(t *testing.T) {
 	}
 }
 
-// TestTranscribeUpstreamErrorIsTyped 401 必须返回 *provider.Error 且可分类（ErrSessionDead）。
+// TestTranscribeUpstreamErrorIsTyped 401 必须返回 *provider.Error；
+// 裸 401 不是登录态失效（账号保留），只有正文说 invalid_grant/revoked 才是。
 func TestTranscribeUpstreamErrorIsTyped(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -107,13 +108,25 @@ func TestTranscribeUpstreamErrorIsTyped(t *testing.T) {
 	}
 	pe, ok := err.(*provider.Error)
 	if !ok {
-		t.Fatalf("error type = %T, want *provider.Error", err)
+		t.Fatalf("error type = %T, want *provider.Error", pe)
 	}
-	if pe.Kind != ErrSessionDead {
-		t.Errorf("kind = %v, want ErrSessionDead", pe.Kind)
+	if pe.Kind != ErrClient {
+		t.Errorf("kind = %v, want ErrClient（裸 401 不判登录态死亡）", pe.Kind)
 	}
 	if pe.Status != http.StatusUnauthorized {
 		t.Errorf("status = %d, want 401", pe.Status)
+	}
+
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"code":12153,"msg":"refresh token failed: invalid_grant: Invalid refresh token"}`)
+	}))
+	defer gone.Close()
+	c2 := &Client{HTTP: gone.Client(), BillingBaseCN: gone.URL}
+	if _, err := c2.Transcribe(a, []byte("x"), "a.wav", "audio/wav"); err == nil {
+		t.Fatal("expected error for invalid_grant, got nil")
+	} else if pe, ok := err.(*provider.Error); !ok || pe.Kind != ErrSessionDead {
+		t.Errorf("invalid_grant kind = %v, want ErrSessionDead", err)
 	}
 }
 
@@ -135,7 +148,6 @@ func TestTranscribeRejectsMalformedJSON(t *testing.T) {
 		t.Errorf("error = %#v, want *provider.Error ErrServer", err)
 	}
 }
-
 
 // 客户端传来的 filename/contentType 含 CR/LF 时不得向 part 头注入额外行。
 func TestTranscribeSanitizesPartHeaders(t *testing.T) {

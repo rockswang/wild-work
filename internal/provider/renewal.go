@@ -30,6 +30,16 @@ type RefreshLeadProvider interface {
 	RefreshLead(a *auth.Auth) time.Duration
 }
 
+// AgedRefreshProvider 由「长寿命 sign-in 满一天就该续期」的渠道实现（当前 workbuddy）。
+//
+// 官方客户端不是等 token 快过期才续期，而是在上次续期满一天后再续一次；
+// 一天内多次续期会把同一 sign-in 的 refresh token 反复花掉，magpie 因此对
+// 「只剩年龄到期」的续期做了 5 分钟错峰。这里先表达「是否因年龄到期」，
+// 错峰由调度方按账号逐个执行。
+type AgedRefreshProvider interface {
+	AgedRefresh(a *auth.Auth) bool
+}
+
 // RefreshLead 返回某账号应提前续期的窗口：渠道声明的更长窗口优先，否则用 def。
 func RefreshLead(a *auth.Auth, up Upstream, def time.Duration) time.Duration {
 	if p, ok := up.(RefreshLeadProvider); ok {
@@ -40,7 +50,8 @@ func RefreshLead(a *auth.Auth, up Upstream, def time.Duration) time.Duration {
 	return def
 }
 
-// NeedsRenewal 报告「发请求前应先续期」：本地 expiresAt 已进入续期窗口。
+// NeedsRenewal 报告「发请求前应先续期」：本地 expiresAt 已进入续期窗口，
+// 或长寿命 sign-in 的 access token 已满一天（AgedRefreshProvider）。
 //
 // 调用方拿到 true 后仍要走 RefreshOnce 并在 fn 内用同样的判据重检一次
 // （等待者醒来时可能已被并发的另一次刷新刷过）。
@@ -48,5 +59,11 @@ func NeedsRenewal(a *auth.Auth, up Upstream, def time.Duration) bool {
 	if a == nil {
 		return false
 	}
-	return a.NeedsRefresh(RefreshLead(a, up, def))
+	if a.NeedsRefresh(RefreshLead(a, up, def)) {
+		return true
+	}
+	if p, ok := up.(AgedRefreshProvider); ok {
+		return p.AgedRefresh(a)
+	}
+	return false
 }
