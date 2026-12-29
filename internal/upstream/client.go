@@ -4,6 +4,7 @@ package upstream
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -51,7 +52,16 @@ var hardMarkers = []string{
 	"积分不足", "额度不足", "余额不足", "积分用完", "额度用尽", "没有积分",
 }
 
-var sessionDeadMarkers = []string{"Offline user session not found", "12153"}
+// sessionDeadMarkers 是 WorkBuddy 明确说「sign-in 回不来了」的原文。
+//
+// 12153 单独出现不算：它是「本次刷新失败」的通用码，正文可能是任何后端
+// 服务的答复（magpie 0.2.92 实测）。只有 invalid_grant / revoked /
+// Offline user session not found 这类措辞才是终态。
+var sessionDeadMarkers = []string{
+	"Offline user session not found",
+	"invalid_grant",
+	"invalid_token",
+}
 
 // Classify 按 HTTP 状态码 + body 判定错误类别。
 // 内容拦截 marker（小写子串匹配）。
@@ -67,10 +77,17 @@ func Classify(status int, body string) ErrKind {
 	if status == http.StatusPaymentRequired {
 		return ErrHardCredit
 	}
-	// 401：登录态失效（令牌过期/被吊销）。放在文案标记之前：HTML 形态的 401
-	// Authorization Required（无业务信封）没有可匹配文案，也要归入 SessionDead（#134）。
+	// 401 不是「一律登录失效」：APISIX 对健康 sign-in 的某些路径也回裸 401
+	// （HTML Authorization Required，没有 WWW-Authenticate: invalid_token），
+	// 那是前台/WAF/限流的拒绝，账号仍可续期（magpie 0.2.92 实测）。只有续期
+	// 端点明确说 invalid_grant / revoked / Offline user session not found，
+	// 或正文声明 invalid_token 时，才判 ErrSessionDead。
 	if status == http.StatusUnauthorized {
-		return ErrSessionDead
+		if refreshFailureKind(status, body) == ErrSessionDead ||
+			strings.Contains(strings.ToLower(body), "invalid_token") {
+			return ErrSessionDead
+		}
+		return ErrClient
 	}
 	lower := strings.ToLower(body)
 	for _, m := range sessionDeadMarkers {
@@ -439,13 +456,27 @@ func (c *Client) rememberRefused(key string, err error) {
 // 非 2xx 时 rc 为 nil、body 为上游响应体（供调用方 Classify(status, string(body))）、err 为 nil；
 // 只有传输层失败才返回 err。
 func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status int, respBody []byte, err error) {
+	rc, status, respBody, _, err = c.ChatStreamAuth(a, body)
+	return rc, status, respBody, err
+}
+
+// ChatStreamAuth 与 ChatStream 相同，额外返回上游响应头。
+// 聊天路径据此看 401 的 WWW-Authenticate: invalid_token —— 裸 401 是前台
+// 拒绝，不是登录态失效（magpie 0.2.92 实测）。其他渠道不实现这个可选接口。
+func (c *Client) ChatStreamAuth(a *auth.Auth, body []byte) (io.ReadCloser, int, []byte, http.Header, error) {
 	url := c.chatBase(a) + "/v2/chat/completions"
 	// prepared：脱敏后的最终请求体（ChatStream 级保留一份，ErrContentBlocked 时
 	// 供 diag 落盘——落的是发往上游的真实字节，不是调用方原始 body）。
 	prepared := PrepareBody(body)
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(prepared))
+	// 官方桌面 CLI 的 chat body 走 gzip（magpie gzipped() 同口径）；不带这个
+	// 头是与真实客户端最明显的形态差之一。
+	wire, gz := gzipBody(prepared)
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(wire))
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, 0, nil, nil, err
+	}
+	if gz {
+		req.Header.Set("Content-Encoding", "gzip")
 	}
 	conv, turn := conversationAnchors(body)
 	ChatHeaders(req, a, conv, turn)
@@ -458,25 +489,41 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 	if err != nil {
 		cancel()
 		log.Printf("chat_stream uid=%s: transport error: %v", a.UID, err)
-		return nil, 0, nil, err
+		return nil, 0, nil, nil, err
 	}
 	if resp.StatusCode >= 400 {
 		cancel()
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		kind := Classify(resp.StatusCode, string(raw))
-		log.Printf("chat_stream uid=%s: upstream %d %s body=%s",
-			a.UID, resp.StatusCode, kind, truncate(string(raw), 200))
+		log.Printf("chat_stream uid=%s: upstream %d %s challenge=%q body=%s",
+			a.UID, resp.StatusCode, kind, truncate(resp.Header.Get("Www-Authenticate"), 120), truncate(string(raw), 200))
 		// diag：渠道指纹拦截时落盘 prepared body（零 token 口径：body 不含凭据头），
 		// 供 scripts/bisect-blocked.py 分层重放定位。仅 ErrContentBlocked，正常请求零 IO。
 		if kind == ErrContentBlocked {
 			log.Printf("[diag] content_blocked system_head=%q", sanitize.SystemHead(prepared, 120))
 			DumpBlocked(prepared)
 		}
-		return nil, resp.StatusCode, raw, nil
+		return nil, resp.StatusCode, raw, resp.Header, nil
 	}
 	// 成功分支：cancel 所有权交给 idle.Monitor（其 Close 会 cancel；静默超时也会 cancel）。
-	return idle.Monitor(resp.Body, c.IdleTimeout, cancel), resp.StatusCode, nil, nil
+	return idle.Monitor(resp.Body, c.IdleTimeout, cancel), resp.StatusCode, nil, resp.Header, nil
+}
+
+// gzipBody 压缩 chat 请求体；空体或压缩失败时保持原样。
+func gzipBody(src []byte) ([]byte, bool) {
+	if len(src) == 0 {
+		return src, false
+	}
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(src); err != nil {
+		return src, false
+	}
+	if err := zw.Close(); err != nil {
+		return src, false
+	}
+	return buf.Bytes(), true
 }
 
 // ModelInfo 动态模型信息（含 maxInputTokens/maxOutputTokens）。

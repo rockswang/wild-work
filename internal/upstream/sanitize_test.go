@@ -6,6 +6,7 @@ package upstream
 // 且本项目固定开启脱敏、无开关，故不再有 "disable 保留指纹" 的用例。
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -378,7 +379,16 @@ func TestMultimodalTextPartOnly(t *testing.T) {
 func TestChatStreamWireBodySanitized(t *testing.T) {
 	var gotBody []byte
 	c := testClient(func(r *http.Request) (*http.Response, error) {
-		gotBody, _ = io.ReadAll(r.Body)
+		if r.Header.Get("Content-Encoding") == "gzip" {
+			zr, err := gzip.NewReader(r.Body)
+			if err != nil {
+				return nil, err
+			}
+			gotBody, _ = io.ReadAll(zr)
+			zr.Close()
+		} else {
+			gotBody, _ = io.ReadAll(r.Body)
+		}
 		return jsonResp(200, "data: [DONE]\n\n"), nil
 	})
 	a := &auth.Auth{AccessToken: "at", UID: "u1", EnterpriseID: "e1"}

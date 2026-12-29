@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"io"
@@ -12,6 +13,43 @@ import (
 
 	"wild-work/internal/auth"
 )
+
+// TestChatStreamGzipAndAuthChallenge 守住与官方客户端一致的 wire 形态：
+// chat body 必须 gzip；401 的 WWW-Authenticate 要通过 ChatStreamAuth 带出来
+// （裸 401 与 invalid_token 的区分就靠它）。
+func TestChatStreamGzipAndAuthChallenge(t *testing.T) {
+	var gz bool
+	var decoded []byte
+	c := testClient(func(r *http.Request) (*http.Response, error) {
+		gz = r.Header.Get("Content-Encoding") == "gzip"
+		zr, err := gzip.NewReader(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		decoded, _ = io.ReadAll(zr)
+		_ = zr.Close()
+		resp := jsonResp(401, `<html><head><title>401 Authorization Required</title></head></html>`)
+		resp.Header.Set("WWW-Authenticate", `Bearer realm="copilot", error="invalid_token"`)
+		return resp, nil
+	})
+	a := &auth.Auth{AccessToken: "at", UID: "u1"}
+	_, status, _, hdr, err := c.ChatStreamAuth(a, []byte(`{"model":"x","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != 401 {
+		t.Fatalf("status = %d, want 401", status)
+	}
+	if !gz {
+		t.Fatal("chat body 未带 Content-Encoding: gzip（与官方客户端形态不符）")
+	}
+	if !strings.Contains(string(decoded), `"stream":true`) {
+		t.Fatalf("wire body 未强制 stream: %s", decoded)
+	}
+	if !strings.Contains(hdr.Get("Www-Authenticate"), "invalid_token") {
+		t.Fatalf("WWW-Authenticate = %q, want invalid_token", hdr.Get("Www-Authenticate"))
+	}
+}
 
 func TestClassify(t *testing.T) {
 	cases := []struct {
@@ -38,8 +76,16 @@ func TestClassify(t *testing.T) {
 		{429, `quota exceeded`, ErrSoftRate},
 		{401, `Offline user session not found`, ErrSessionDead},
 		{401, `{"code":12153,"msg":"Offline user session not found"}`, ErrSessionDead},
-		// 401 统一归登录态失效（#134）：上游拒绝我们的凭据 = 需重新登录
-		{401, `{"code":9999,"msg":"bad token"}`, ErrSessionDead},
+		{401, `{"code":12153,"msg":"refresh token failed: invalid_grant: Invalid refresh token"}`, ErrSessionDead},
+		{401, `{"msg":"token revoked"}`, ErrSessionDead},
+		// 裸 401（APISIX 的 401 Authorization Required HTML、无 invalid_token 挑战）
+		// 不是登录态失效：官方客户端对健康 sign-in 的某些路径也会收到裸 401
+		// （magpie 0.2.92 实测）。账号保留、按请求级错误轮换/透传。
+		{401, `<html><head><title>401 Authorization Required</title></head><body>openresty</body></html>`, ErrClient},
+		{401, `{"code":9999,"msg":"bad token"}`, ErrClient},
+		// 12153 单独出现不是终态：它是「本次刷新失败」的通用码，正文里的
+		// invalid_grant / revoked 才是吊销证据（见 refreshFailureKind 的用例）。
+		{400, `{"code":12153,"msg":"refresh failed"}`, ErrClient},
 		// 会话头族缺失（11128 conversation id missing）= 上游**按账号灰度**的渠道校验，
 		// 归账号级（软冷却 + 换号，见 R116）；同一个 11128 的另一形态（内容指纹
 		// unapproved channel）才是请求级问题，归内容拦截不罚号。
