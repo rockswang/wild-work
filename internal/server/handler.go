@@ -760,11 +760,20 @@ func (h *Handler) fetchRuntimeModels(rt *Runtime) []provider.ModelInfo {
 		// 过期先 refresh + 落盘。否则冷启动时 qodercn/qodercom 等无静态兑底渠道
 		// 拿过期 token 拉 FetchModels → 401 → 静默失败 → 负缓存 5min，
 		// 费率面板整组消失，最坏要等 30min ticker 才补拉（不变量 19）。
-		if acct.NeedsRefresh(10 * time.Minute) {
-			if err := rt.Upstream.RefreshToken(acct); err != nil {
+		if provider.NeedsRenewal(acct, rt.Upstream, 10*time.Minute) {
+			if err := provider.RefreshOnce(acct, func() error {
+				if !provider.NeedsRenewal(acct, rt.Upstream, 10*time.Minute) {
+					return nil
+				}
+				if rerr := rt.Upstream.RefreshToken(acct); rerr != nil {
+					return rerr
+				}
+				if serr := acct.SaveAtomic(); serr != nil {
+					log.Printf("models fetch token save failed platform=%s uid=%s err=%v", rt.Kind, acct.UID, serr)
+				}
+				return nil
+			}); err != nil {
 				log.Printf("models fetch token refresh failed platform=%s uid=%s err=%v", rt.Kind, acct.UID, err)
-			} else if serr := acct.SaveAtomic(); serr != nil {
-				log.Printf("models fetch token save failed platform=%s uid=%s err=%v", rt.Kind, acct.UID, serr)
 			}
 		}
 		got, err := rt.Upstream.FetchModels(acct)

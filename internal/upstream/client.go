@@ -6,12 +6,14 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"wild-work/internal/auth"
@@ -171,7 +173,29 @@ type Client struct {
 	BillingBaseCN   string
 	ChatBaseGlobal  string
 	BillingBaseGlob string
+
+	refreshMu sync.Mutex
+	renewed   map[string]renewedToken
+	refused   map[string]refusedToken
 }
+
+// renewedToken 是最近一次成功续期的结果。Key 同时记录旧、新 refresh token，
+// 使并发 401 自愈在 60 秒内不会把刚换发的 token 再花一次。
+type renewedToken struct {
+	access    string
+	refresh   string
+	domain    string
+	expiresAt int64
+	at        time.Time
+}
+
+type refusedToken struct {
+	status int
+	body   string
+	at     time.Time
+}
+
+const renewedKeep = 60 * time.Second
 
 // New 生产默认值。Transport 加固：禁 h2 + Dial 超时/keepalive + TLS 握手超时 + ResponseHeaderTimeout。
 func New() *Client {
@@ -269,18 +293,35 @@ func (c *Client) doJSONWith(client *http.Client, req *http.Request) (json.RawMes
 
 // RefreshToken 刷新 access token；成功时更新 a 的字段（缺省值保留旧值），
 // 调用方负责 SaveAtomic。全程持 a 锁，防止并发 SaveAtomic 读半更新 token。
+//
+// 与 magpie 0.2.92 对齐的两条保护：
+//   - 最近 60 秒内同一 refresh token 的续期结果直接复用，避免多个 401 自愈
+//     在锁外排队后把刚换发的新 token 再花一次；
+//   - 已被上游明确判定 session_dead 的 refresh token 不再重复消费。日志里
+//     00:38:40 同一秒两次 refresh 都拿 revoked，就是缺少这层抑制。
 func (c *Client) RefreshToken(a *auth.Auth) error {
 	a.Lock()
 	defer a.Unlock()
 	oldRefresh := a.RefreshToken
 	log.Printf("workbuddy refresh start uid=%s", a.UID)
-	if strings.TrimSpace(a.RefreshToken) == "" {
+	if strings.TrimSpace(oldRefresh) == "" {
 		err := fmt.Errorf("no refreshToken")
 		log.Printf("workbuddy refresh failed uid=%s err=%v", a.UID, err)
 		return err
 	}
+	if hit, ok := c.renewedToken(oldRefresh); ok {
+		c.applyRenewed(a, hit)
+		log.Printf("workbuddy refresh reused uid=%s age=%s expires_at=%d", a.UID, time.Since(hit.at).Round(time.Second), a.ExpiresAt)
+		return nil
+	}
+	if r, ok := c.refusedToken(oldRefresh); ok {
+		err := &Error{Kind: ErrSessionDead, Status: r.status, Msg: "refresh token already refused: " + r.body}
+		log.Printf("workbuddy refresh skipped uid=%s kind=session_dead reason=already_refused", a.UID)
+		return err
+	}
 	url := c.chatBase(a) + "/v2/plugin/auth/token/refresh"
-	req, err := http.NewRequest(http.MethodPost, url, nil)
+	// 官方插件发的是空 JSON 对象，不是无 body；两者在网关侧的请求形态不同。
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader("{}"))
 	if err != nil {
 		return err
 	}
@@ -289,6 +330,9 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
 	if err != nil {
 		// 续期端点专用判据：只有 invalid_grant / revoked 才是登录失效（见 renewal.go）。
 		err = reclassifyRefreshError(err)
+		if errKindOf(err) == ErrSessionDead {
+			c.rememberRefused(oldRefresh, err)
+		}
 		log.Printf("workbuddy refresh failed uid=%s kind=%v err=%v", a.UID, errKindOf(err), err)
 		return err
 	}
@@ -314,8 +358,81 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
 	if tok.ExpiresIn > 0 {
 		a.ExpiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix()
 	}
+	c.rememberRenewed(oldRefresh, a)
 	log.Printf("workbuddy refresh success uid=%s refresh_rotated=%t expires_at=%d", a.UID, a.RefreshToken != oldRefresh, a.ExpiresAt)
 	return nil
+}
+
+func (c *Client) applyRenewed(a *auth.Auth, t renewedToken) {
+	a.AccessToken = t.access
+	if t.refresh != "" {
+		a.RefreshToken = t.refresh
+	}
+	if t.domain != "" {
+		a.Domain = t.domain
+	}
+	if t.expiresAt > 0 {
+		a.ExpiresAt = t.expiresAt
+	}
+}
+
+func (c *Client) renewedToken(key string) (renewedToken, bool) {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	t, ok := c.renewed[key]
+	if !ok || time.Since(t.at) >= renewedKeep {
+		if ok {
+			delete(c.renewed, key)
+		}
+		return renewedToken{}, false
+	}
+	return t, true
+}
+
+func (c *Client) rememberRenewed(old string, a *auth.Auth) {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	if c.renewed == nil {
+		c.renewed = map[string]renewedToken{}
+	}
+	t := renewedToken{access: a.AccessToken, refresh: a.RefreshToken, domain: a.Domain, expiresAt: a.ExpiresAt, at: time.Now()}
+	c.renewed[old] = t
+	if a.RefreshToken != "" {
+		c.renewed[a.RefreshToken] = t
+	}
+	for len(c.renewed) > 64 {
+		for k := range c.renewed {
+			delete(c.renewed, k)
+			break
+		}
+	}
+}
+
+func (c *Client) refusedToken(key string) (refusedToken, bool) {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	r, ok := c.refused[key]
+	return r, ok
+}
+
+func (c *Client) rememberRefused(key string, err error) {
+	body := "session dead"
+	var ue *Error
+	if errors.As(err, &ue) {
+		body = truncate(ue.Msg, 160)
+	}
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	if c.refused == nil {
+		c.refused = map[string]refusedToken{}
+	}
+	c.refused[key] = refusedToken{status: http.StatusUnauthorized, body: body, at: time.Now()}
+	for len(c.refused) > 64 {
+		for k := range c.refused {
+			delete(c.refused, k)
+			break
+		}
+	}
 }
 
 // ChatStream 发 chat 请求并返回原始 SSE body 流（调用方负责 Close）。
@@ -401,12 +518,7 @@ func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+a.AccessTokenValue())
-	req.Header.Set("Accept", "application/json")
-	origin := originRefererFor(a)
-	req.Header.Set("Origin", origin)
-	req.Header.Set("Referer", origin+"/")
-	req.Header.Set("User-Agent", clientUA)
+	ModelHeaders(req, a)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err
@@ -669,7 +781,7 @@ func (c *Client) DailyCheckinGrant(a *auth.Auth) (granted int64, err error) {
 	if err != nil {
 		return 0, err
 	}
-	BillingHeaders(req, a)
+	CheckinHeaders(req, a)
 	data, err := c.doJSONBilling(req)
 	if err != nil {
 		log.Printf("workbuddy checkin failed uid=%s err=%v", a.UID, err)
@@ -717,13 +829,7 @@ func (c *Client) FetchModelPricing(a *auth.Auth) ([]provider.ModelPricing, error
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+a.AccessTokenValue())
-	req.Header.Set("Accept", "application/json")
-	origin := originRefererFor(a)
-	req.Header.Set("Origin", origin)
-	req.Header.Set("Referer", origin+"/")
-	req.Header.Set("User-Agent", clientUA)
-	req.Header.Set("X-User-Id", a.UID)
+	ModelHeaders(req, a)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err

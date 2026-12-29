@@ -26,7 +26,7 @@ func jwtWithLife(iat, exp int64) string {
 }
 
 // TestRefreshHeadersCarryDomainAndEnterprise 续期头必须与官方客户端同形：
-// X-Domain（无 domain 时用 X-No-Department-Info 占位）、X-Enterprise-Id + X-Tenant-Id 双写。
+// X-Domain（无 domain 时发实际 API host）、X-Enterprise-Id + X-Tenant-Id 双写。
 func TestRefreshHeadersCarryDomainAndEnterprise(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, "https://chat.example/x", nil)
 	RefreshHeaders(req, &auth.Auth{RefreshToken: "rt", Domain: "dept.example.com", EnterpriseID: "e1"})
@@ -46,14 +46,14 @@ func TestRefreshHeadersCarryDomainAndEnterprise(t *testing.T) {
 		t.Fatalf("X-Refresh-Token = %q", got)
 	}
 
-	// 个人账号：没有 domain，用本仓 chat 口径的占位头；也不该出现企业头。
+	// 个人账号：没有 domain 时发实际 API host（magpie 同口径），不发 X-No-* 占位。
 	req2, _ := http.NewRequest(http.MethodPost, "https://chat.example/x", nil)
 	RefreshHeaders(req2, &auth.Auth{RefreshToken: "rt"})
-	if got := req2.Header.Get("X-Domain"); got != "" {
-		t.Fatalf("个人账号不该有 X-Domain，got %q", got)
+	if got := req2.Header.Get("X-Domain"); got != "copilot.tencent.com" {
+		t.Fatalf("个人账号 X-Domain = %q, want copilot.tencent.com", got)
 	}
-	if got := req2.Header.Get("X-No-Department-Info"); got != "1" {
-		t.Fatalf("X-No-Department-Info = %q, want 1", got)
+	if got := req2.Header.Get("X-No-Department-Info"); got != "" {
+		t.Fatalf("个人账号不该发 X-No-Department-Info，got %q", got)
 	}
 	if got := req2.Header.Get("X-Enterprise-Id"); got != "" {
 		t.Fatalf("个人账号不该有 X-Enterprise-Id，got %q", got)
@@ -138,6 +138,33 @@ func TestRefreshTokenGoneKeepsClassification(t *testing.T) {
 	var ue *Error
 	if !errors.As(err, &ue) || ue.Kind != ErrSessionDead {
 		t.Fatalf("err = %v, want ErrSessionDead", err)
+	}
+}
+
+func TestAgedRefresh(t *testing.T) {
+	now := time.Now()
+	day := 24 * time.Hour
+	cases := []struct {
+		name string
+		iat  time.Time
+		life time.Duration
+		want bool
+	}{
+		{"长寿命满 25 小时", now.Add(-25 * time.Hour), 28 * day, true},
+		{"长寿命未满 23 小时", now.Add(-23 * time.Hour), 28 * day, false},
+		{"短寿命满 25 小时", now.Add(-25 * time.Hour), time.Hour, false},
+	}
+	c := &Client{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &auth.Auth{AccessToken: jwtWithLife(tc.iat.Unix(), tc.iat.Add(tc.life).Unix())}
+			if got := c.AgedRefresh(a); got != tc.want {
+				t.Fatalf("AgedRefresh = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if c.AgedRefresh(nil) || c.AgedRefresh(&auth.Auth{AccessToken: "opaque"}) {
+		t.Fatal("nil / 非 JWT 不应因年龄触发续期")
 	}
 }
 

@@ -68,7 +68,7 @@ func (c *Client) fetchCheckinActivity(a *auth.Auth) (*checkinActivity, error) {
 	if err != nil {
 		return nil, err
 	}
-	BillingHeaders(req, a)
+	CheckinHeaders(req, a)
 	data, err := c.doJSONBilling(req)
 	if err != nil {
 		return nil, err

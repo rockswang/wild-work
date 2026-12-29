@@ -33,6 +33,9 @@ const (
 	workbuddyLongLife = 20 * 24 * time.Hour
 	// workbuddyRefreshLead 长寿命 sign-in 的提前续期窗口：剩余不足 10 天即续期。
 	workbuddyRefreshLead = 10 * 24 * time.Hour
+	// workbuddyAgedRenewal 官方客户端在上次续期满一天后再次续期；
+	// 不等快过期才续，避免 refresh token 自然到期前没有被滚动。
+	workbuddyAgedRenewal = 24 * time.Hour
 )
 
 // RefreshLead 实现 provider.RefreshLeadProvider。
@@ -55,6 +58,24 @@ func (c *Client) RefreshLead(a *auth.Auth) time.Duration {
 }
 
 var _ provider.RefreshLeadProvider = (*Client)(nil)
+
+// AgedRefresh 实现 provider.AgedRefreshProvider：只看长寿命 sign-in 的
+// access token 签发时间。非 JWT / 短寿命 token 不因年龄触发续期。
+func (c *Client) AgedRefresh(a *auth.Auth) bool {
+	if a == nil {
+		return false
+	}
+	iat, exp := a.JWTWindow()
+	if iat <= 0 || exp <= iat {
+		return false
+	}
+	if time.Duration(exp-iat)*time.Second < workbuddyLongLife {
+		return false
+	}
+	return time.Since(time.Unix(iat, 0)) >= workbuddyAgedRenewal
+}
+
+var _ provider.AgedRefreshProvider = (*Client)(nil)
 
 // refreshFailureKind 判定一次**续期请求**的失败是否意味着登录态不可恢复。
 //

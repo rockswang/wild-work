@@ -4,6 +4,8 @@ package login
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,10 +21,11 @@ import (
 
 // 上游常量（国内版 / 国际版）。
 const (
-	UpstreamBaseCN      = "https://copilot.tencent.com"
-	UpstreamBaseGlobal  = "https://www.workbuddy.ai"
-	// 与聊天链同一客户端身份（官方桌面 5.8.3 内嵌 CLI 2.161.0，R117）。
-	clientUA            = "WorkBuddy/5.8.3 WorkBuddy/5.8.3 CLI/2.161.0"
+	UpstreamBaseCN     = "https://copilot.tencent.com"
+	UpstreamBaseGlobal = "https://www.workbuddy.ai"
+	// 与聊天链同一客户端身份（WorkBuddy 5.13.2 / CLI 2.185.0）。
+	clientUA            = "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0"
+	clientVersion       = "5.13.2"
 	originRefererCN     = "https://www.codebuddy.cn"
 	originRefererGlobal = "https://www.workbuddy.ai"
 )
@@ -31,6 +34,7 @@ const (
 type Endpoints struct {
 	Base          string // API 基址
 	Origin        string // 请求头 Origin/Referer 与浏览器登录页所在站点
+	Platform      string // auth/state 的 platform：桌面版是 workbuddy / workbuddy-ai，不是 CLI
 	DefaultDomain string // token 响应缺 domain 时的兜底（国际版必须非空，否则账号会被判为 CN）
 }
 
@@ -41,15 +45,28 @@ func EndpointsForRegion(region string) Endpoints {
 		return Endpoints{
 			Base:          UpstreamBaseGlobal,
 			Origin:        originRefererGlobal,
+			Platform:      "workbuddy-ai",
 			DefaultDomain: "www.workbuddy.ai",
 		}
 	}
-	return Endpoints{Base: UpstreamBaseCN, Origin: originRefererCN}
+	return Endpoints{Base: UpstreamBaseCN, Origin: originRefererCN, Platform: "workbuddy"}
 }
 
-func (e Endpoints) authStateURL() string { return e.Base + "/v2/plugin/auth/state?platform=CLI" }
+func (e Endpoints) authStateURL() string {
+	return e.Base + "/v2/plugin/auth/state?platform=" + url.QueryEscape(e.Platform)
+}
 func (e Endpoints) loginAcctURL() string { return e.Base + "/v2/plugin/login/account?state=" }
 func (e Endpoints) authTokenURL() string { return e.Base + "/v2/plugin/auth/token?state=" }
+
+func (e Endpoints) apiHost(domain string) string {
+	if d := strings.TrimSpace(domain); d != "" {
+		return d
+	}
+	if u, err := url.Parse(e.Base); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(e.Base, "https://"), "http://")
+}
 
 // ErrPending 表示登录尚未完成（业务 code 非 0，浏览器还没登录完）。
 var ErrPending = errors.New("login pending")
@@ -78,7 +95,7 @@ type apiEnvelope struct {
 	Data json.RawMessage `json:"data"`
 }
 
-// commonHeaders 与 CLI 实现一致的请求头。
+// commonHeaders 浏览器登录页跟随重定向时使用（带网页端形态）。
 func commonHeaders(req *http.Request, ep Endpoints) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/plain, */*")
@@ -88,14 +105,29 @@ func commonHeaders(req *http.Request, ep Endpoints) {
 	req.Header.Set("User-Agent", clientUA)
 }
 
+// apiHeaders 插件 API 请求头，与 magpie 的 call() 同形：只有 Content-Type /
+// Accept / UA，不发网页端 Origin/Referer/X-Requested-With。
+func apiHeaders(req *http.Request) {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", clientUA)
+}
+
 // doJSON 发请求并解 {code,msg,data} 信封；code!=0 → error。
 // bearer 非空时附带 Authorization 头（login/account 需要）。
-func doJSON(client *http.Client, method, fullURL string, ep Endpoints, bearer string, body io.Reader) (json.RawMessage, error) {
+func doJSON(client *http.Client, method, fullURL, bearer string, body io.Reader) (json.RawMessage, error) {
+	return doJSONWithHeaders(client, method, fullURL, bearer, body, nil)
+}
+
+func doJSONWithHeaders(client *http.Client, method, fullURL, bearer string, body io.Reader, extra map[string]string) (json.RawMessage, error) {
 	req, err := http.NewRequest(method, fullURL, body)
 	if err != nil {
 		return nil, err
 	}
-	commonHeaders(req, ep)
+	apiHeaders(req)
+	for k, v := range extra {
+		req.Header.Set(k, v)
+	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
@@ -120,7 +152,12 @@ func doJSON(client *http.Client, method, fullURL string, ep Endpoints, bearer st
 
 // Start 发起登录流程：POST auth/state 拿 state+授权 URL，state 落盘后返回 URL。
 func Start(client *http.Client, statePath string, ep Endpoints) (string, error) {
-	data, err := doJSON(client, http.MethodPost, ep.authStateURL(), ep, "", bytes.NewReader([]byte("{}")))
+	data, err := doJSONWithHeaders(client, http.MethodPost, ep.authStateURL(), "", bytes.NewReader([]byte("{}")), map[string]string{
+		"X-No-Authorization":   "true",
+		"X-No-User-Id":         "true",
+		"X-No-Enterprise-Id":   "true",
+		"X-No-Department-Info": "true",
+	})
 	if err != nil {
 		return "", fmt.Errorf("auth state failed: %w", err)
 	}
@@ -131,6 +168,19 @@ func Start(client *http.Client, statePath string, ep Endpoints) (string, error) 
 	if err := json.Unmarshal(data, &st); err != nil || st.State == "" || st.AuthURL == "" {
 		return "", fmt.Errorf("auth state: missing state or authUrl")
 	}
+	// 与 WorkBuddy 桌面打开授权页同形：version 决定登录页的客户端分支，
+	// loginSessionId 让每次登录在服务端是独立会话。
+	if u, perr := url.Parse(st.AuthURL); perr == nil {
+		q := u.Query()
+		if q.Get("version") == "" {
+			q.Set("version", clientVersion)
+		}
+		if q.Get("loginSessionId") == "" {
+			q.Set("loginSessionId", randomHex(16))
+		}
+		u.RawQuery = q.Encode()
+		st.AuthURL = u.String()
+	}
 	raw, _ := json.Marshal(map[string]string{"state": st.State})
 	if dir := filepath.Dir(statePath); dir != "" {
 		_ = os.MkdirAll(dir, 0o755)
@@ -139,6 +189,14 @@ func Start(client *http.Client, statePath string, ep Endpoints) (string, error) 
 		return "", fmt.Errorf("write state: %w", err)
 	}
 	return st.AuthURL, nil
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
 }
 
 // ResolveAuthURL 手动跟随登录页重定向链，返回最终 URL
@@ -197,7 +255,7 @@ func Poll(client *http.Client, statePath string, ep Endpoints) (Result, error) {
 	}
 
 	// auth/token 是权威登录状态端点：pending 时业务 code 非 0（"login ing"）
-	tokRaw, errTok := doJSON(client, http.MethodGet, ep.authTokenURL()+ls.State, ep, "", nil)
+	tokRaw, errTok := doJSON(client, http.MethodGet, ep.authTokenURL()+ls.State, "", nil)
 	if errTok != nil {
 		if isPending(errTok) {
 			return Result{}, ErrPending
@@ -224,7 +282,12 @@ func Poll(client *http.Client, statePath string, ep Endpoints) (Result, error) {
 		EnterpriseID string `json:"enterpriseId"`
 		Nickname     string `json:"nickname"`
 	}
-	if acctRaw, errAcct := doJSON(client, http.MethodGet, ep.loginAcctURL()+ls.State, ep, tok.AccessToken, nil); errAcct == nil {
+	if acctRaw, errAcct := doJSONWithHeaders(client, http.MethodGet, ep.loginAcctURL()+ls.State, tok.AccessToken, nil, map[string]string{
+		"X-Domain":             ep.apiHost(tok.Domain),
+		"X-No-User-Id":         "true",
+		"X-No-Enterprise-Id":   "true",
+		"X-No-Department-Info": "true",
+	}); errAcct == nil {
 		_ = json.Unmarshal(acctRaw, &acct)
 	}
 	_ = os.Remove(statePath)

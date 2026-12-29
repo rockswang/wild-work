@@ -138,6 +138,46 @@ func TestRefreshSessionDead(t *testing.T) {
 	}
 }
 
+func TestRefreshSessionDeadNotSpentAgain(t *testing.T) {
+	var calls int
+	c := testClient(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return jsonResp(401, `{"code":12153,"msg":"refresh token revoked"}`), nil
+	})
+	a := &auth.Auth{AccessToken: "at", RefreshToken: "revoked-rt"}
+	for i := 0; i < 2; i++ {
+		err := c.RefreshToken(a)
+		var ue *Error
+		if !errors.As(err, &ue) || ue.Kind != ErrSessionDead {
+			t.Fatalf("第 %d 次：err=%v，want session_dead", i+1, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("已吊销的 refresh token 被重复消费 %d 次", calls)
+	}
+}
+
+func TestRefreshReusedWithinMinute(t *testing.T) {
+	var calls int
+	c := testClient(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return jsonResp(200, `{"code":0,"data":{"accessToken":"newat","refreshToken":"newrt","expiresIn":3600}}`), nil
+	})
+	a := &auth.Auth{AccessToken: "at", RefreshToken: "oldrt"}
+	if err := c.RefreshToken(a); err != nil {
+		t.Fatalf("第一次续期：%v", err)
+	}
+	if err := c.RefreshToken(a); err != nil {
+		t.Fatalf("第二次续期应复用 60 秒内结果：%v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("60 秒内重复续期 %d 次，want 1", calls)
+	}
+	if a.AccessToken != "newat" || a.RefreshToken != "newrt" {
+		t.Fatalf("复用后 token 被改坏：%+v", a)
+	}
+}
+
 func TestChatStreamSendsHeadersAndStreamTrue(t *testing.T) {
 	var gotAuth, gotUID, gotProduct string
 	var gotBody []byte
