@@ -746,9 +746,24 @@ func (a *Auth) AdoptJWTExpiry() {
 // jwtExpiry 解出 JWT payload 的 exp（Unix 秒）；非 JWT/无 exp 时返回 0。
 // 不校验签名：用途仅是从本地凭证自身的 payload 读出自报到期时刻。
 func jwtExpiry(token string) int64 {
+	_, exp := jwtWindow(token)
+	return exp
+}
+
+// JWTWindow 解出 access token 自报的签发/到期时刻（Unix 秒）；非 JWT 或字段缺失时返回 0。
+//
+// 用途：判断 token 的「寿命」（exp-iat）。WorkBuddy 的浏览器登录 access token 寿命 28 天、
+// refresh token 30 天；官方客户端对这类**长寿命** sign-in 会在剩余不足 10 天时就提前续期
+// （每次续期换发新的 refresh token 并重开 ≥30 天窗口）。只看 expiresAt 拉不出这个区分。
+func (a *Auth) JWTWindow() (iat, exp int64) {
+	return jwtWindow(a.JWT())
+}
+
+// jwtWindow 是 JWTWindow 的无锁实现（token 由调用方快照传入）。
+func jwtWindow(token string) (iat, exp int64) {
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 {
-		return 0
+		return 0, 0
 	}
 	p := parts[1]
 	if r := len(p) % 4; r != 0 {
@@ -756,15 +771,16 @@ func jwtExpiry(token string) int64 {
 	}
 	raw, err := base64.URLEncoding.DecodeString(p)
 	if err != nil {
-		return 0
+		return 0, 0
 	}
 	var payload struct {
+		Iat int64 `json:"iat"`
 		Exp int64 `json:"exp"`
 	}
 	if json.Unmarshal(raw, &payload) != nil {
-		return 0
+		return 0, 0
 	}
-	return payload.Exp
+	return payload.Iat, payload.Exp
 }
 
 // LoadMinimaxDir 扫描 MiniMax Code（中国版）渠道凭证（minimax-*.json）。

@@ -1118,13 +1118,15 @@ func (h *Handler) serveRotation(
 			}
 		}
 		tried[acct.UID] = true
-		if acct.NeedsRefresh(h.cfg.RefreshSkew) {
+		// 续期窗口由渠道决定：默认 RefreshSkew（10 分钟）；长寿命 sign-in（workbuddy）
+		// 通过 provider.RefreshLeadProvider 声明 10 天，见 internal/upstream/renewal.go。
+		if provider.NeedsRenewal(acct, rt.Upstream, h.cfg.RefreshSkew) {
 			log.Printf("refresh start platform=%s uid=%s reason=request", rt.Kind, acct.UID)
 			// 单飞 + 内层重检：同一账号的并发请求只放一次刷新出去。这一步最关键 ——
 			// refresh_token 是单会话的，并发刷新必然一方拿到 refresh_conflict，而失败方
 			// 会被下面这个分支推进冷却（默认 10 分钟），表现为「一并发就 503」。
 			if err := provider.RefreshOnce(acct, func() error {
-				if !acct.NeedsRefresh(h.cfg.RefreshSkew) {
+				if !provider.NeedsRenewal(acct, rt.Upstream, h.cfg.RefreshSkew) {
 					return nil // 已被并发的另一次刷新刷过
 				}
 				if rerr := rt.Upstream.RefreshToken(acct); rerr != nil {

@@ -33,7 +33,7 @@
 
 | 渠道 | 模型前缀 | 接入方式 | 说明 |
 |------|----------|----------|------|
-| WorkBuddyCN（CodeBuddy） | `workbuddy/*` | 浏览器登录 | WorkBuddy 国内版 |
+| WorkBuddyCN（CodeBuddy） | `workbuddy/*` | 浏览器登录 | WorkBuddy 国内版；长寿命登录态（access token 28 天）在剩余不足 10 天时提前续期——每次续期换发新的 refresh token 并重开 30 天窗口，一个月内用过一次就不会被登出；续期被临时拒绝（5xx / 429 / 裸 401）保留凭据冷却重试，只有 `invalid_grant` / `revoked` 才判登录失效（见 R184） |
 | WorkBuddyAI | `workbuddyai/*` | 浏览器登录 | WorkBuddy 国际版，与国内版完全独立 |
 | TraeWork | `traework/*` | 浏览器登录 | |
 | TraeCode | `traecode/*` | 复用 TraeWork 账号 | Trae 代码版（`function=solo_agent`），与 TraeWork 同一上游、共用账号 |
@@ -42,7 +42,7 @@
 | 千问办公 | `qwenwork/*` | 浏览器登录 | |
 | MonkeyCode | `monkeycode/*` | 从客户端导入 | 平台托管模型 |
 | 小浣熊 | `raccoon/*` | 网页版自动登录（CDP）／从客户端导入 | 两条添加路径：主按钮拉起独立 profile 浏览器登录后经 CDP 捕获凭据（跨平台），次按钮复用本机客户端凭据 |
-| Loomy（讯飞） | `loomy/*` | 从客户端导入 | 导入型渠道：凭据从**本机已登录的官方客户端**读取；上游无 refresh 端点，session 约 14 天，到期需重新导入 |
+| Loomy（讯飞） | `loomy/*` | 从客户端导入 | 导入型渠道：凭据从**本机已登录的官方客户端**读取；上游无 refresh 端点，session 约 14 天，到期需重新导入；每日可领两份独立积分：**每日签到 2000 分/天**（工作区 API，个人账号，见 R183）+ 宠物打工 0~1000 分/天（按官方客户端对话轮次分档） |
 | 智谱清言 | `glm/*` | CDP 自动捕获 | **网页版私有接口**（非开放平台），凭据是浏览器 Cookie 里的 `chatglm_refresh_token`；新账号须在智谱清言 App 登录一次才发放初始额度 |
 | Cline | `cline-free/*`（兼容旧写法 `cline/*`） | 粘贴官方 API Key | 只调度免费模型；Key 不过期、不轮换；官方额度按账号计，多把 Key 须来自**多个独立账号**（同账号多 Key 共享一份额度，面板会自动识别并提示） |
 | WPS Comate | `comate/*` | 扫码登录 / 本机浏览器接管 / 手工粘贴 | WPS 网页版模型代理（`comate.wps.cn`）：**扫码登录**为默认路径（服务端向 `qr.wps.cn` 申请二维码，面板就地显示，手机 WPS 扫码确认后由服务端换出 Cookie —— 无需桌面、无需浏览器，NAS/docker 可用；**Cookie 一出现 ≠ 登录完成**，判据是上游 `/models` 校验通过）；有桌面的本机部署可配置 `login.comate_browser_cdp` 接管**已在跑**的浏览器（`--remote-debugging-port`）直接读登录态；任何环境都能展开「手工方式」粘贴 `wps_sid`（整段 Cookie 头也直接吃）；模型列表由上游 `/models` 动态下发（GLM/DeepSeek/MiniMax/MiMo 等，上下文窗口为上游官方声明）；**额度查得到**（主积分 = `/llmproxy/v1/user/token-usage` 的每日额度剩余；该池为空的账号回退 `/api/coserve/v1/billing/v3/credits/trial` 的「免费额度」，见 R136/R138。明细里每日/每月/免费额度各自成条，倍率取每款模型的 `consume_ratio`），并支持「刷新积分」；积分按 WPS 账号计，多份 sid 须来自**多个独立账号**（面板会自动识别并提示） |

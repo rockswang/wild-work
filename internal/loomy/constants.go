@@ -43,11 +43,22 @@ const (
 	EpPointsV1 = "/api/v1/points/records"
 	EpBalance  = "/api/v1/team-points/balance"
 
-	// 宠物每日打工（见 checkin.go 的机制说明）：**这才是 Loomy 唯一"能领"的每日积分**。
-	// 每天 0~1000 分，按该账号的**有效对话轮次**算档位，由服务端判定是否达标。
+	// 宠物每日打工（见 checkin.go 的机制说明）：0~1000 分/天，按该账号的**有效对话轮次**
+	// 算档位，由服务端判定是否达标。
 	// 证据：客户端 points-service.js:416-418 / :434-450。
 	EpPetWork        = "/api/v1/pet-work"
 	EpPetWorkRewards = "/api/v1/pet-work/rewards"
+
+	// WorkspaceBase 工作区 API 基址（与推理网关**不是同一个 host**）。
+	// 官方客户端首页的「每日积分签到」走这里：https://loomy.xunfei.cn/api/workspace
+	// （不是 loomyad.xunfei.cn/api/v1）。证据：2026-12-29 magpie 插件实测，
+	// 见 docs/vendors.md「每日积分签到」。
+	WorkspaceBase = "https://loomy.xunfei.cn"
+
+	// 工作区端点（相对 WorkspaceBase）。信封与积分面不同：
+	// 成功 {success:true,data}，失败 {success:false,code,error}。
+	EpPointsSummary = "/api/workspace/auth/points-summary"
+	EpDailyCheckIn  = "/api/workspace/points/daily-check-in"
 )
 
 // ChannelName 费率面板与日志中的渠道标识。

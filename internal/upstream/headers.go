@@ -103,11 +103,26 @@ func BillingHeaders(req *http.Request, a *auth.Auth) {
 // RefreshHeaders refresh 端点专属头（X-Refresh-Token 只允许出现在这里）。
 // **调用方必须持有 a.Lock()**（本函数直接读 a.RefreshToken，不加锁——
 // 若调用方未持锁，与 keepalive 刷新写回构成数据竞争）。
+//
+// 头集合与官方客户端（及其插件）发往 /v2/plugin/auth/token/refresh 的一致：
+//   - X-Domain：账号的 domain；个人账号没有，按本仓 chat 口径用 X-No-Department-Info 占位。
+//   - X-Enterprise-Id + X-Tenant-Id：企业账号两个都发（官方 auth interceptor 对所有请求
+//     同值双写；缺 Tenant-Id 时上游按个人账号处理，magpie #75 在 /v3/config 上实测）。
+//   - X-Auth-Refresh-Source: plugin：声明这次续期来自插件，与桌面端自己的续期区分。
+//
+// 这些头不影响返回值形状，但它们决定上游把这次续期归到哪条链路；
+// 缺 X-Domain/X-Tenant-Id 的续期请求与官方客户端不是同一形态。
 func RefreshHeaders(req *http.Request, a *auth.Auth) {
 	CommonHeaders(req, a)
 	req.Header.Set("X-Refresh-Token", a.RefreshToken)
+	if a.Domain != "" {
+		req.Header.Set("X-Domain", a.Domain)
+	} else {
+		req.Header.Set("X-No-Department-Info", "1")
+	}
 	if a.EnterpriseID != "" {
 		req.Header.Set("X-Enterprise-Id", a.EnterpriseID)
+		req.Header.Set("X-Tenant-Id", a.EnterpriseID)
 	}
 	req.Header.Set("X-Auth-Refresh-Source", "plugin")
 }
